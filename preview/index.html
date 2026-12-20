@@ -2677,7 +2677,7 @@ const BODY_FS = /* glsl */`
 /* Distretti muscolari: tratteggio, bordo luminoso, hover/attivo */
 const ZONE_FS = /* glsl */`
   uniform float uTime; uniform float uHover; uniform float uActive; uniform float uBase;
-  uniform vec3 uColor; uniform vec3 uIce; uniform vec2 uEdge;
+  uniform vec3 uColor; uniform vec3 uIce; uniform vec2 uEdge; uniform float uRound;
   varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
   void main() {
     vec3 n = normalize(vN); vec3 v = normalize(vV);
@@ -2692,6 +2692,12 @@ const ZONE_FS = /* glsl */`
     float eu = uEdge.x > 0.5 ? e.x * 3.0 : 1.0;
     float ev = uEdge.y > 0.5 ? e.y : 1.0;
     float rim = 1.0 - smoothstep(0.0, 0.08, min(eu, ev));
+    if (uRound > 0.0) {
+      vec2 q = abs(vUv - 0.5) * 2.0 - (1.0 - uRound);
+      float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRound;
+      if (sd > 0.0) discard;
+      rim = 1.0 - smoothstep(0.0, 0.16, -sd);
+    }
     float energy = max(uHover, uActive);
     float pulse = 0.5 + 0.5 * sin(uTime * 3.2);
     float idle = uBase * (0.035 + hatch * 0.1 + rim * 0.32 + fres * 0.16);
@@ -2781,11 +2787,11 @@ function createBodyMaterial() {
     vertexShader: SURFACE_VS, fragmentShader: BODY_FS, ...holoMatOpts
   });
 }
-function createZoneMaterial(edgeU = 1, edgeV = 1) {
+function createZoneMaterial(edgeU = 1, edgeV = 1, round = 0) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: SHARED.uTime, uHover: { value: 0 }, uActive: { value: 0 }, uBase: { value: 1 },
-      uColor: { value: COBALT }, uIce: { value: ICE }, uEdge: { value: new THREE.Vector2(edgeU, edgeV) }
+      uColor: { value: COBALT }, uIce: { value: ICE }, uEdge: { value: new THREE.Vector2(edgeU, edgeV) }, uRound: { value: round }
     },
     vertexShader: SURFACE_VS, fragmentShader: ZONE_FS, ...holoMatOpts
   });
@@ -2862,6 +2868,7 @@ function torsoSculpt(phi, y) {
   for (const yk of [1.068, 1.142, 1.21]) d -= 0.0032 * G(phi, 0.42) * G(y - yk, 0.009);   // inscrizioni tendinee
   d -= 0.007 * G(angDiff(phi, Math.PI), 0.07) * G(y - 1.2, 0.26);                         // solco della colonna
   d += 0.012 * G(angDiff(phi, Math.PI), 0.95) * G(y - 1.46, 0.035);                       // trapezi
+  d += 0.034 * Math.pow(Math.sin(phi), 2) * G(y - 1.468, 0.032);                           // linea spalle / trapezi
   // il busto è schiacciato in profondità (TORSO_DEPTH): i rilievi davanti/dietro vanno amplificati
   return d / (TORSO_DEPTH + (1 - TORSO_DEPTH) * Math.abs(Math.sin(phi)));
 }
@@ -2878,11 +2885,13 @@ function headGeometry() {
     off -= 0.06 * G(ax - 0.32, 0.13) * G(ny - 0.07, 0.08) * fz;               // orbite
     off += 0.045 * G(ax - 0.56, 0.15) * G(ny + 0.12, 0.12) * fz;              // zigomi
     off += 0.035 * G(nx, 0.2) * G(ny + 0.47, 0.06) * Math.pow(fz, 3);         // labbra
-    off += 0.13 * G(ax - 0.98, 0.08) * G(ny + 0.02, 0.2) * G(nz + 0.05, 0.25); // orecchie
+    off += 0.055 * G(ax - 0.98, 0.07) * G(ny + 0.04, 0.17) * G(nz + 0.05, 0.2); // orecchie
     off += 0.05 * G(ny - 0.05, 0.4) * Math.max(-nz, 0);                       // nuca
     const jaw = smoothstep(-0.1, -0.9, ny) * 0.65;                           // mascella più stretta
     const R = 0.1 * (1 + off);
-    p.setXYZ(i, nx * R * 0.86 * (1 - 0.2 * jaw), ny * R * 1.12, nz * R * 0.98 * (1 - 0.06 * jaw));
+    const face = smoothstep(0, -1, ny) * Math.pow(fz, 1.5);                    // viso più lungo del cranio
+    const occ = smoothstep(-0.3, -1, ny) * Math.max(-nz, 0);                   // base del cranio più alta
+    p.setXYZ(i, nx * R * 0.86 * (1 - 0.2 * jaw), (ny * 1.12 - 0.12 * face + 0.1 * occ) * R, nz * R * 0.98 * (1 - 0.06 * jaw));
   }
   return smoothBody(g);
 }
@@ -2932,6 +2941,18 @@ function tubeLimb(pts, radius, rings = 72, radial = 40) {
 }
 const specR = (o) => (u) => THREE.MathUtils.lerp(o.rA, o.rB, u) + (o.bulge || 0) * Math.exp(-Math.pow((u - (o.peak || 0.5)) / (o.width || 0.3), 2));
 
+/* Pre-passaggio di profondità: le superfici interne del corpo (parti sovrapposte,
+   retro della figura) non si vedono più in trasparenza; resta il vetro esterno. */
+function addDepthPrepass(meshes) {
+  const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
+  meshes.forEach((m) => {
+    const d = new THREE.Mesh(m.geometry, depthMat);
+    d.position.copy(m.position); d.quaternion.copy(m.quaternion); d.scale.copy(m.scale);
+    d.renderOrder = 0; d.raycast = () => {};
+    m.parent.add(d);
+  });
+}
+
 function buildProceduralHuman(bodyMat) {
   const group = new THREE.Group();
   group.name = 'LeverHologramHuman';
@@ -2949,7 +2970,7 @@ function buildProceduralHuman(bodyMat) {
     return m;
   };
   const addZone = (muscle, geo, o) => {
-    const m = new THREE.Mesh(geo, createZoneMaterial(o.edge ? o.edge[0] : 1, o.edge ? o.edge[1] : 1));
+    const m = new THREE.Mesh(geo, createZoneMaterial(o.edge ? o.edge[0] : 1, o.edge ? o.edge[1] : 1, o.round == null ? 0.4 : o.round));
     if (o.pos) m.position.copy(o.pos);
     if (o.quat) m.quaternion.copy(o.quat);
     if (o.rot) m.rotation.copy(o.rot);
@@ -3047,7 +3068,7 @@ function buildProceduralHuman(bodyMat) {
       torsoAnchor(1.33, s * 0.55, 0.03));
     /* addominali "a tartaruga": tre file di piastre per lato */
     [[1.0, 1.061, 0.34], [1.075, 1.136, 0.39], [1.15, 1.205, 0.4]].forEach((rw) => {
-      addZone('addome', shapedPatch(rw[0], rw[1], () => mirror(s, [0.045, rw[2]]), 0.008, 14, 8), torsoAnchor((rw[0] + rw[1]) / 2, s * 0.2, 0.02));
+      addZone('addome', shapedPatch(rw[0], rw[1], () => mirror(s, [0.045, rw[2]]), 0.008, 14, 8), { ...torsoAnchor((rw[0] + rw[1]) / 2, s * 0.2, 0.02), round: 0.5 });
     });
     /* obliqui */
     addZone('addome', shapedPatch(0.99, 1.2, (t) => mirror(s, [0.5, lerp(0.95, 1.18, t)]), 0.0075, 14, 14), torsoAnchor(1.1, s * 0.8, 0.02));
@@ -3056,17 +3077,17 @@ function buildProceduralHuman(bodyMat) {
       torsoAnchor(1.25, Math.PI + s * 0.95, 0.025));
     /* glutei: forma arrotondata */
     addZone('glutei', shapedPatch(0.835, 0.998, (t) => back(s, [0.06, 0.06 + 1.05 * Math.sqrt(Math.max(0.08, 1 - Math.pow(2 * t - 1, 2)))]), 0.008),
-      torsoAnchor(0.91, Math.PI + s * 0.55, 0.045));
+      { ...torsoAnchor(0.91, Math.PI + s * 0.55, 0.045), round: 0.6 });
 
     /* --- Clavicole --- */
-    const cl = seg(V(s * 0.022, 1.474, 0.084), V(s * 0.168, 1.466, 0.046));
-    addBody(limb(cl.L, { rA: 0.011, rB: 0.012, radial: 14, steps: 10 }), cl.a, cl.q);
+    const cl = seg(V(s * 0.03, 1.466, 0.078), V(s * 0.165, 1.462, 0.042));
+    addBody(limb(cl.L, { rA: 0.0075, rB: 0.009, radial: 14, steps: 10 }), cl.a, cl.q);
 
     /* --- Spalle --- */
     const S = V(s * 0.205, 1.425, 0);
     addBody(smoothBody(new THREE.SphereGeometry(0.066, 40, 26)), S);
     addZone('spalle', new THREE.SphereGeometry(0.075, 40, 22, 0, Math.PI * 2, 0, 1.85), {
-      pos: S, rot: new THREE.Euler(0, 0, -s * 0.5), scale: V(1, 1.06, 1.12), edge: [0, 1],
+      pos: S, rot: new THREE.Euler(0, 0, -s * 0.5), scale: V(1, 1.06, 1.12), edge: [0, 1], round: 0,
       anchor: V(s * 0.272, 1.452, 0.012), normal: V(s, 0.3, 0.15)
     });
 
@@ -3078,9 +3099,9 @@ function buildProceduralHuman(bodyMat) {
     const rUa = specR(uaSpec), rFa = specR(faSpec);
     addBody(tubeLimb([S, E, W], (k, u) => (k === 0 ? rUa(u) : rFa(u))));
     addZone('bicipiti', limbGeometry(ua.L, { ...uaSpec, t0: 0.22, t1: 0.88, caps: false, add: 0.006, phiStart: -1.05, phiLength: 2.1, radial: 36 }),
-      { pos: ua.a, quat: ua.q, anchor: limbPoint(ua, 0.55, 0.062, 0), normal: limbNormal(ua, 0) });
+      { pos: ua.a, quat: ua.q, round: 0.85, anchor: limbPoint(ua, 0.55, 0.062, 0), normal: limbNormal(ua, 0) });
     addZone('tricipiti', limbGeometry(ua.L, { ...uaSpec, t0: 0.14, t1: 0.86, caps: false, add: 0.006, phiStart: Math.PI - 1.2, phiLength: 2.4, radial: 36 }),
-      { pos: ua.a, quat: ua.q, anchor: limbPoint(ua, 0.5, 0.062, Math.PI), normal: limbNormal(ua, Math.PI) });
+      { pos: ua.a, quat: ua.q, round: 0.85, anchor: limbPoint(ua, 0.5, 0.062, Math.PI), normal: limbNormal(ua, Math.PI) });
 
     /* --- Mano: palmo, quattro dita e pollice (palmo in avanti, pollice all'esterno) --- */
     const hs = seg(W, Hd), hand = new THREE.Group();
@@ -3107,23 +3128,20 @@ function buildProceduralHuman(bodyMat) {
     // quadricipiti: fronte + lato esterno; adduttori: interno coscia; femorali: retro
     addZone('quadricipiti', limbGeometry(th.L, { ...thSpec, t0: 0.12, t1: 0.9, caps: false, add: 0.007,
       phiStart: sg > 0 ? -1.5 : -0.7, phiLength: 2.2, radial: 36 }),
-      { pos: th.a, quat: th.q, anchor: limbPoint(th, 0.45, 0.1, -sg * 0.25), normal: limbNormal(th, -sg * 0.25) });
+      { pos: th.a, quat: th.q, round: 0.7, anchor: limbPoint(th, 0.45, 0.1, -sg * 0.25), normal: limbNormal(th, -sg * 0.25) });
     addZone('adduttori', limbGeometry(th.L, { ...thSpec, t0: 0.05, t1: 0.62, caps: false, add: 0.008,
       phiStart: sg > 0 ? 0.74 : -1.98, phiLength: 1.24, radial: 24 }),
-      { pos: th.a, quat: th.q, anchor: limbPoint(th, 0.3, 0.1, sg * 1.15), normal: limbNormal(th, sg * 0.9) });
+      { pos: th.a, quat: th.q, round: 0.8, anchor: limbPoint(th, 0.3, 0.1, sg * 1.15), normal: limbNormal(th, sg * 0.9) });
     addZone('femorali', limbGeometry(th.L, { ...thSpec, t0: 0.2, t1: 0.88, caps: false, add: 0.007, phiStart: Math.PI - 1.15, phiLength: 2.3, radial: 36 }),
-      { pos: th.a, quat: th.q, anchor: limbPoint(th, 0.55, 0.09, Math.PI), normal: limbNormal(th, Math.PI) });
-    /* rotula */
-    addBody(smoothBody(new THREE.SphereGeometry(0.024, 24, 16)), limbPoint(th, 0.975, 0.04, 0), th.q, V(1, 1.15, 0.5));
+      { pos: th.a, quat: th.q, round: 0.75, anchor: limbPoint(th, 0.55, 0.09, Math.PI), normal: limbNormal(th, Math.PI) });
 
     const sh = seg(K, A);
     addZone('polpacci', limbGeometry(sh.L, { ...shSpec, t0: 0.06, t1: 0.64, caps: false, add: 0.007, phiStart: Math.PI - 2.3, phiLength: 4.6, radial: 40 }),
-      { pos: sh.a, quat: sh.q, anchor: limbPoint(sh, 0.3, 0.078, Math.PI), normal: limbNormal(sh, Math.PI) });
+      { pos: sh.a, quat: sh.q, round: 0.8, anchor: limbPoint(sh, 0.3, 0.078, Math.PI), normal: limbNormal(sh, Math.PI) });
 
-    /* piede con tallone */
+    /* piede */
     const ft = seg(V(s * 0.11, 0.05, -0.035), V(s * 0.125, 0.028, 0.15), UP);
     addBody(limb(ft.L, { rA: 0.038, rB: 0.03, radial: 28, steps: 14 }), ft.a, ft.q, V(1.2, 1, 0.6));
-    addBody(smoothBody(new THREE.SphereGeometry(0.033, 24, 16)), V(s * 0.11, 0.045, -0.04), null, V(1, 0.8, 1.1));
   }
 
   /* --- Collo e testa --- */
@@ -3302,6 +3320,7 @@ async function initHologram() {
   }
   if (!model) model = buildProceduralHuman(bodyMat);
   scene.add(model.group);
+  addDepthPrepass(model.bodyMeshes);
   model.group.add(buildBodyPointCloud(model.group, model.bodyMeshes));
   scene.add(buildEnvironment());
 
