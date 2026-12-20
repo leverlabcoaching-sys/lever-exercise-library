@@ -1887,7 +1887,7 @@ body.is-locked .app-header, body.is-locked .main { visibility: hidden; }
     { id: 'bicipiti',     label: 'Bicipiti',     side: 'front', aliases: ['bicipite', 'biceps'] },
     { id: 'addome',       label: 'Addome',       side: 'front', aliases: ['addominali', 'addominale', 'core', 'abs', 'obliqui'] },
     { id: 'quadricipiti', label: 'Quadricipiti', side: 'front', aliases: ['quadricipite', 'quads', 'quad'] },
-    { id: 'polpacci',     label: 'Polpacci',     side: 'front', aliases: ['polpaccio', 'calves', 'calf', 'tricipite surale', 'gastrocnemio', 'soleo'] },
+    { id: 'polpacci',     label: 'Polpacci',     side: 'back',  aliases: ['polpaccio', 'calves', 'calf', 'tricipite surale', 'gastrocnemio', 'soleo'] },
     { id: 'dorso',        label: 'Dorso',        side: 'back',  aliases: ['schiena', 'dorsali', 'dorsale', 'gran dorsale', 'lats', 'back', 'trapezio', 'romboidi'] },
     { id: 'tricipiti',    label: 'Tricipiti',    side: 'back',  aliases: ['tricipite', 'triceps'] },
     { id: 'glutei',       label: 'Glutei',       side: 'back',  aliases: ['gluteo', 'glutes', 'gluteo medio', 'grande gluteo'] },
@@ -3092,7 +3092,7 @@ function buildProceduralHuman(bodyMat) {
     addBody(smoothBody(new THREE.SphereGeometry(0.066, 40, 26)), S);
     addZone('spalle', new THREE.SphereGeometry(0.075, 40, 22, 0, Math.PI * 2, 0, 1.85), {
       pos: S, rot: new THREE.Euler(0, 0, -s * 0.5), scale: V(1, 1.06, 1.12), edge: [0, 1], round: 0,
-      anchor: V(s * 0.272, 1.452, 0.012), normal: V(s, 0.3, 0.15)
+      anchor: V(s * 0.262, 1.462, 0.03), normal: V(s * 0.55, 0.35, 0.75)
     });
 
     /* --- Braccia --- */
@@ -3131,11 +3131,11 @@ function buildProceduralHuman(bodyMat) {
     const sg = Math.sign(med);
     // quadricipiti: fronte + lato esterno; adduttori: interno coscia; femorali: retro
     addZone('quadricipiti', limbGeometry(th.L, { ...thSpec, t0: 0.12, t1: 0.9, caps: false, add: 0.007,
-      phiStart: sg > 0 ? -1.5 : -0.7, phiLength: 2.2, radial: 36 }),
+      phiStart: sg > 0 ? -1.5 : -0.45, phiLength: 1.95, radial: 36 }),
       { pos: th.a, quat: th.q, round: 0.7, anchor: limbPoint(th, 0.45, 0.1, -sg * 0.25), normal: limbNormal(th, -sg * 0.25) });
-    addZone('adduttori', limbGeometry(th.L, { ...thSpec, t0: 0.05, t1: 0.62, caps: false, add: 0.008,
-      phiStart: sg > 0 ? 0.74 : -1.98, phiLength: 1.24, radial: 24 }),
-      { pos: th.a, quat: th.q, round: 0.8, anchor: limbPoint(th, 0.3, 0.1, sg * 1.15), normal: limbNormal(th, sg * 0.9) });
+    addZone('adduttori', limbGeometry(th.L, { ...thSpec, t0: 0.05, t1: 0.66, caps: false, add: 0.008,
+      phiStart: sg > 0 ? 0.5 : -1.98, phiLength: 1.48, radial: 28 }),
+      { pos: th.a, quat: th.q, round: 0.75, anchor: limbPoint(th, 0.34, 0.1, sg * 0.85), normal: limbNormal(th, sg * 0.75) });
     addZone('femorali', limbGeometry(th.L, { ...thSpec, t0: 0.2, t1: 0.88, caps: false, add: 0.007, phiStart: Math.PI - 1.15, phiLength: 2.3, radial: 36 }),
       { pos: th.a, quat: th.q, round: 0.75, anchor: limbPoint(th, 0.55, 0.09, Math.PI), normal: limbNormal(th, Math.PI) });
 
