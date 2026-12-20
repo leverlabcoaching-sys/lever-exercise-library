@@ -1366,6 +1366,14 @@ const EXERCISES = [
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Inter+Tight:wght@500;600&display=swap" rel="stylesheet">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
 
 <style>
 /* =====================================================================
@@ -1513,9 +1521,9 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .stage { position: relative; height: clamp(520px, calc(100svh - var(--header-h) - 120px), 860px); touch-action: pan-y; -webkit-user-select: none; user-select: none; cursor: grab; }
 .stage.dragging { cursor: grabbing; }
 .stage.on-muscle { cursor: pointer; }
-.canvas-host { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s var(--ease); pointer-events: none; }
+.canvas-host { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s var(--ease); }
 .stage.is-ready .canvas-host { opacity: 1; }
-.canvas-host canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.canvas-host canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; touch-action: pan-y !important; outline: none; -webkit-user-select: none; user-select: none; }
 .view-tag { position: absolute; top: 8px; right: 0; display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; pointer-events: none; }
 .view-tag b { color: #fff; font-weight: 500; }
 .view-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cobalt); }
@@ -1783,7 +1791,7 @@ body.is-locked .app-header, body.is-locked .main { visibility: hidden; }
 
     <div class="stage-wrap">
       <div class="stage" id="stage" aria-label="Ologramma anatomico: trascina per ruotare, tocca un muscolo per vedere gli esercizi" role="img">
-        <div class="canvas-host" id="canvasHost"><canvas id="holoGl"></canvas><canvas id="holoHud"></canvas></div>
+        <div class="canvas-host" id="canvasHost"></div>
         <div class="view-tag" aria-live="polite">Vista <b id="hudView">anteriore</b> <span id="hudDeg">000°</span></div>
         <div class="holo-label" id="holoLabel" aria-hidden="true"><div class="inner"><span class="name"></span><span class="meta"></span></div></div>
         <div class="holo-pin" id="holoPin" aria-hidden="true"><div class="inner"><span class="name"></span></div></div>
@@ -1879,7 +1887,7 @@ body.is-locked .app-header, body.is-locked .main { visibility: hidden; }
     { id: 'bicipiti',     label: 'Bicipiti',     side: 'front', aliases: ['bicipite', 'biceps'] },
     { id: 'addome',       label: 'Addome',       side: 'front', aliases: ['addominali', 'addominale', 'core', 'abs', 'obliqui'] },
     { id: 'quadricipiti', label: 'Quadricipiti', side: 'front', aliases: ['quadricipite', 'quads', 'quad'] },
-    { id: 'polpacci',     label: 'Polpacci',     side: 'front', aliases: ['polpaccio', 'calves', 'calf', 'tricipite surale', 'gastrocnemio', 'soleo'] },
+    { id: 'polpacci',     label: 'Polpacci',     side: 'back',  aliases: ['polpaccio', 'calves', 'calf', 'tricipite surale', 'gastrocnemio', 'soleo'] },
     { id: 'dorso',        label: 'Dorso',        side: 'back',  aliases: ['schiena', 'dorsali', 'dorsale', 'gran dorsale', 'lats', 'back', 'trapezio', 'romboidi'] },
     { id: 'tricipiti',    label: 'Tricipiti',    side: 'back',  aliases: ['tricipite', 'triceps'] },
     { id: 'glutei',       label: 'Glutei',       side: 'back',  aliases: ['gluteo', 'glutes', 'gluteo medio', 'grande gluteo'] },
@@ -2613,2047 +2621,1009 @@ body.is-locked .app-header, body.is-locked .main { visibility: hidden; }
 })();
 </script>
 
-<script>
+<script type="module">
 /* =====================================================================
-   LEVER · HOLOGRAM ENGINE
-   Corpo umano anatomico (SDF) campionato in particelle, skinning su GPU,
-   cinematica procedurale (squat, stacco, lento avanti, panca, posa),
-   HUD ingegneristico in Canvas 2D. Zero dipendenze.
+   LEVER — OLOGRAMMA 3D (Three.js r160 + OrbitControls)
    ===================================================================== */
-(function (global) {
-  'use strict';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
-  function HOLO_CORE() {
-  'use strict';
-  var PI = Math.PI, D2R = PI / 180;
-    function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
-    function mix(a, b, t) { return a + (b - a) * t; }
-    function smooth(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
-    function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
-    function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
-    function mul(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
-    function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-    function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-    function len(a) { return Math.sqrt(dot(a, a)); }
-    function norm(a) { var l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
-    function lerp3(a, b, t) { return [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]; }
-    // mat3 row-major
-    function mv(m, v) { return [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]]; }
-    function mm(a, b) {
-      var r = new Array(9);
-      for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
-      return r;
-    }
-    function mT(m) { return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]; }
-    function Rx(a) { var c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, -s, 0, s, c]; }
-    function Ry(a) { var c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; }
-    function Rz(a) { var c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, s, c, 0, 0, 0, 1]; }
-    var I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    function frameM(a, r) {
-      var x = norm(a), y = sub(r, mul(x, dot(r, x)));
-      if (len(y) < 1e-5) y = Math.abs(x[1]) < 0.9 ? sub([0, 1, 0], mul(x, x[1])) : sub([1, 0, 0], mul(x, x[0]));
-      y = norm(y); var z = cross(x, y);
-      return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
-    }
-    function rotFrom(a0, r0, a1, r1) { return mm(frameM(a1, r1), mT(frameM(a0, r0))); }
-    function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const UI = window.LeverUI;
+const MUSCLE_IDS = UI.MUSCLES.map(m => m.id);
 
-    /* ------------------------------------------------------------------
-       SCHELETRO (posa di riposo, metri; Y su, Z avanti, +X = lato sinistro)
-       ------------------------------------------------------------------ */
-    var J = {};
-    J.pelvis = [0, 0.985, 0]; J.hipC = [0, 0.935, 0];
-    J.spine = [0, 1.085, -0.03]; J.chest = [0, 1.225, -0.04];
-    J.neck = [0, 1.50, -0.035]; J.head = [0, 1.615, -0.012];
-    J.hipL = [0.092, 0.935, 0.005]; J.kneeL = [0.104, 0.515, 0.012]; J.ankleL = [0.114, 0.088, -0.012];
-    J.shL = [0.19, 1.45, -0.028];
-    var ARM_A = 38 * D2R, dA = norm([Math.sin(ARM_A), -Math.cos(ARM_A), 0.03]);
-    J.elL = add(J.shL, mul(dA, 0.295)); J.wrL = add(J.elL, mul(dA, 0.265));
-    function mir(p) { return [-p[0], p[1], p[2]]; }
-    ['hip', 'knee', 'ankle', 'sh', 'el', 'wr'].forEach(function (k) { J[k + 'R'] = mir(J[k + 'L']); });
-    var LT = len(sub(J.kneeL, J.hipL)), LS = len(sub(J.ankleL, J.kneeL));
-    var LUA = 0.295, LFA = 0.265, LGRIP = 0.34;
+/* Colori passati come valori raw allo shader (nessuna conversione colore) */
+const COBALT = new THREE.Vector3(0.0, 0.322, 1.0);   // #0052FF
+const ICE = new THREE.Vector3(0.56, 0.75, 1.0);      // riflesso azzurro
+const SHARED = { uTime: { value: 0 }, uPR: { value: 1 } };
+const UP = new THREE.Vector3(0, 1, 0);
+const TARGET = new THREE.Vector3(0, 0.93, 0);
+const DEFAULT_PHI = 1.5;
+const TORSO_DEPTH = 0.62;
 
-    // Indici ossa
-    var B_PEL = 0, B_SPI = 1, B_CHE = 2, B_NEC = 3, B_HEA = 4,
-        B_UAL = 5, B_FAL = 6, B_HL = 7, B_UAR = 8, B_FAR = 9, B_HR = 10,
-        B_THL = 11, B_SHL = 12, B_FTL = 13, B_THR = 14, B_SHR = 15, B_FTR = 16,
-        B_BAR = 17, B_PROP = 18, NB = 19;
-    var REST_O = [J.pelvis, J.spine, J.chest, J.neck, J.head,
-      J.shL, J.elL, J.wrL, J.shR, J.elR, J.wrR,
-      J.hipL, J.kneeL, J.ankleL, J.hipR, J.kneeR, J.ankleR, [0, 0, 0], [0, 0, 0]];
+/* ---------------- SHADER ---------------- */
+const SURFACE_VS = /* glsl */`
+  varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vW = wp.xyz;
+    vec4 mv = viewMatrix * wp;
+    vV = normalize(-mv.xyz);
+    vN = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * mv;
+  }`;
 
-    /* ------------------------------------------------------------------
-       ANATOMIA · primitive SDF (ellissoidi + coni arrotondati)
-       g = fattore "prima" (fisico meno allenato) per il morph Risultati
-       ------------------------------------------------------------------ */
-    // gruppi muscolari (mappa di attivazione): 0 = nessuno
-    var M_QUAD = 1, M_HAM = 2, M_GLU = 3, M_CALF = 4, M_ABS = 5, M_LOW = 6, M_BACK = 7, M_PEC = 8, M_DELT = 9, M_BIC = 10, M_TRI = 11, M_FORE = 0, M_ADD = 12;
-    function buildPrims() {
-      var P = [];
-      function bones(b) { return typeof b === 'number' ? [b, b, 0] : b; }
-      // mu: gruppo muscolare, oppure [davanti, dietro, soglia su normale Z]
-      function E(b, c, r, R, o) {
-        o = o || {}; R = R || I3;
-        P.push({ t: 0, op: o.sub ? 1 : 0, b: bones(b), c: c, r: r, Rw: mT(R), Rl: R, k: o.k == null ? 0.026 : o.k, g: o.g || 1, gx: o.gx, dens: o.dens || 1, mu: o.mu || 0 });
-      }
-      function C(b, a, bb, ra, rb, o) {
-        o = o || {};
-        P.push({ t: 1, op: 0, b: bones(b), a: a, bb: bb, ra: ra, rb: rb, k: o.k == null ? 0.026 : o.k, g: o.g || 1, dens: o.dens || 1, mu: o.mu || 0 });
-      }
-      // ellissoide allineato a un segmento (asse Y locale = A→B, Z locale ≈ avanti)
-      function EA(b, A, Bp, t, off, rAx, rSide, rDepth, o, fwd) {
-        var ax = norm(sub(Bp, A)), f = fwd || [0, 0, 1];
-        var z = norm(sub(f, mul(ax, dot(f, ax)))), x = cross(ax, z);
-        var R = [x[0], ax[0], z[0], x[1], ax[1], z[1], x[2], ax[2], z[2]];
-        E(b, add(add(A, mul(sub(Bp, A), t)), off), [rSide, rAx, rDepth], R, o);
-      }
-      function sym(fn) { fn(1, 'L'); fn(-1, 'R'); }
+/* Corpo: effetto Fresnel + linee di contorno + fascio di scansione */
+const BODY_FS = /* glsl */`
+  uniform float uTime; uniform float uDim; uniform vec3 uColor; uniform vec3 uIce;
+  varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
+  void main() {
+    vec3 n = normalize(vN); vec3 v = normalize(vV);
+    float facing = dot(n, v);
+    float f = 1.0 - abs(facing);
+    float fres = pow(f, 2.3);
+    float back = facing < 0.0 ? 0.4 : 1.0;
+    float y = vW.y * 42.0;
+    float g = abs(fract(y + 0.5) - 0.5);
+    float line = 1.0 - smoothstep(0.0, fwidth(y) * 1.2, g);
+    float scanY = mod(uTime * 0.32, 2.6) - 0.3;
+    float beam = exp(-pow((vW.y - scanY) * 16.0, 2.0));
+    float lam = max(dot(n * sign(facing + 1e-4), normalize(vec3(-0.45, 0.6, 0.66))), 0.0);
+    float key = pow(lam, 2.0);
+    float a = (0.03 + fres * 0.72 + line * 0.06 + beam * 0.2 + key * 0.16) * back * uDim;
+    vec3 col = mix(uColor, uIce, clamp(fres * 0.5 + beam * 0.8 + key * 0.55, 0.0, 1.0)) * (0.85 + fres * 0.9 + key * 0.35);
+    gl_FragColor = vec4(col, a);
+  }`;
 
-      // --- BACINO ---
-      E(B_PEL, [0, 0.955, -0.008], [0.142, 0.1, 0.104], null, { g: 1.06, mu: [0, M_GLU, -0.25] });
-      E(B_PEL, [0, 0.995, 0.038], [0.105, 0.07, 0.058], null, { g: 1.22, mu: M_ABS });
-      sym(function (s) {
-        E([B_PEL, s > 0 ? B_THL : B_THR, 0.32], [s * 0.068, 0.9, -0.066], [0.078, 0.092, 0.063], mm(Rz(s * -0.12), Rx(0.2)), { g: 0.95, mu: M_GLU });
-        E(B_PEL, [s * 0.126, 0.935, 0.0], [0.04, 0.075, 0.058], null, { mu: M_GLU });
-      });
-      // --- ADDOME ---
-      E(B_SPI, [0, 1.10, -0.01], [0.128, 0.1, 0.094], null, { g: 1.1, mu: [M_ABS, M_LOW, -0.1] });
-      E(B_SPI, [0, 1.135, 0.054], [0.07, 0.13, 0.042], null, { g: 1.05, mu: M_ABS });
-      sym(function (s) {
-        E(B_SPI, [s * 0.1, 1.08, 0.0], [0.042, 0.08, 0.068], Rz(s * 0.1), { g: 1.15, mu: M_ABS });
-        E(B_SPI, [s * 0.032, 1.11, -0.086], [0.03, 0.13, 0.033], null, { k: 0.02, mu: M_LOW });
-        [1.073, 1.128, 1.183].forEach(function (y) {
-          E(B_SPI, [s * 0.03, y, 0.087], [0.027, 0.023, 0.016], null, { k: 0.012, g: 0.55, mu: M_ABS });
-        });
-      });
-      // --- TORACE / DORSO ---
-      E(B_CHE, [0, 1.25, -0.022], [0.134, 0.11, 0.104], null, { mu: [M_ABS, M_BACK, -0.05] });
-      E(B_CHE, [0, 1.36, -0.032], [0.156, 0.13, 0.102], null, { g: 0.95, mu: [M_PEC, M_BACK, -0.05] });
-      E([B_CHE, B_NEC, 0.2], [0, 1.47, -0.058], [0.108, 0.058, 0.057], null, { g: 0.84, mu: M_BACK });
-      sym(function (s) {
-        E(B_CHE, [s * 0.066, 1.345, 0.064], [0.088, 0.054, 0.027], Rz(s * -0.22), { g: 0.72, k: 0.03, mu: M_PEC });
-        E(B_CHE, [s * 0.122, 1.29, -0.05], [0.05, 0.13, 0.065], Rz(s * 0.3), { g: 0.78, mu: M_BACK });
-        E([B_CHE, B_NEC, 0.25], [s * 0.085, 1.49, -0.045], [0.074, 0.034, 0.048], Rz(s * -0.42), { g: 0.82, mu: M_BACK });
-        E(B_CHE, [s * 0.08, 1.37, -0.112], [0.07, 0.09, 0.03], null, { g: 0.9, mu: M_BACK });
-        E(B_CHE, [s * 0.12, 1.455, -0.005], [0.07, 0.028, 0.042], Rz(s * -0.12), { mu: M_DELT });
-        // deltoide (segue l'omero)
-        E([s > 0 ? B_UAL : B_UAR, B_CHE, 0.34], [s * 0.208, 1.432, -0.012], [0.053, 0.082, 0.06], Rz(s * 0.5), { g: 0.8, k: 0.035, mu: M_DELT });
-      });
-      // --- COLLO ---
-      C(B_NEC, [0, 1.47, -0.035], [0, 1.605, -0.012], 0.056, 0.049, { g: 0.95 });
-      sym(function (s) { C(B_NEC, [s * 0.042, 1.61, -0.015], [s * 0.016, 1.49, 0.035], 0.016, 0.019, { k: 0.02 }); });
-      // --- TESTA ---
-      var HD = 2.2;
-      E(B_HEA, [0, 1.718, -0.014], [0.074, 0.094, 0.097], null, { k: 0.03, dens: HD });
-      E(B_HEA, [0, 1.655, 0.03], [0.06, 0.07, 0.068], null, { k: 0.03, dens: HD });
-      E(B_HEA, [0, 1.603, 0.064], [0.026, 0.022, 0.022], null, { k: 0.02, dens: HD });
-      E(B_HEA, [0, 1.713, 0.078], [0.055, 0.013, 0.018], null, { k: 0.016, dens: HD });
-      C(B_HEA, [0, 1.702, 0.09], [0, 1.664, 0.11], 0.009, 0.013, { k: 0.01, dens: HD });
-      E(B_HEA, [0, 1.638, 0.088], [0.022, 0.008, 0.01], null, { k: 0.008, dens: HD });
-      E(B_HEA, [0, 1.626, 0.085], [0.019, 0.008, 0.01], null, { k: 0.008, dens: HD });
-      sym(function (s) {
-        C(B_HEA, [s * 0.058, 1.648, -0.008], [s * 0.022, 1.603, 0.066], 0.018, 0.016, { k: 0.02, dens: HD });
-        E(B_HEA, [s * 0.047, 1.682, 0.056], [0.024, 0.016, 0.022], null, { k: 0.018, dens: HD });
-        E(B_HEA, [s * 0.012, 1.664, 0.1], [0.011, 0.009, 0.01], null, { k: 0.008, dens: HD });
-        E(B_HEA, [s * 0.078, 1.685, -0.008], [0.011, 0.03, 0.02], Rx(-0.2), { k: 0.01, dens: HD });
-      });
-      sym(function (s) { E(B_HEA, [s * 0.031, 1.692, 0.095], [0.015, 0.013, 0.015], null, { sub: 1, k: 0.01 }); });
-      sym(function (s) { E(B_HEA, [s * 0.031, 1.692, 0.077], [0.0125, 0.011, 0.012], null, { k: 0.006, dens: HD }); });
+/* Distretti muscolari: tratteggio, bordo luminoso, hover/attivo */
+const ZONE_FS = /* glsl */`
+  uniform float uTime; uniform float uHover; uniform float uActive; uniform float uBase;
+  uniform vec3 uColor; uniform vec3 uIce; uniform vec2 uEdge; uniform float uRound;
+  varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
+  void main() {
+    vec3 n = normalize(vN); vec3 v = normalize(vV);
+    float facing = dot(n, v);
+    if (facing < -0.02) discard;               // nasconde il lato opposto del corpo
+    float f = 1.0 - clamp(facing, 0.0, 1.0);
+    float fres = pow(f, 1.6);
+    float d = (vW.x + vW.y * 1.4 - vW.z) * 38.0;
+    float hg = abs(fract(d + 0.5) - 0.5);
+    float hatch = 1.0 - smoothstep(0.0, fwidth(d) * 1.2 + 0.001, hg);
+    vec2 e = min(vUv, 1.0 - vUv);
+    float eu = uEdge.x > 0.5 ? e.x * 3.0 : 1.0;
+    float ev = uEdge.y > 0.5 ? e.y : 1.0;
+    float rim = 1.0 - smoothstep(0.0, 0.08, min(eu, ev));
+    if (uRound > 0.0) {
+      vec2 q = abs(vUv - 0.5) * 2.0 - (1.0 - uRound);
+      float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRound;
+      if (sd > 0.0) discard;
+      rim = 1.0 - smoothstep(0.0, 0.16, -sd);
+    }
+    float energy = max(uHover, uActive);
+    float pulse = 0.5 + 0.5 * sin(uTime * 3.2);
+    float idle = uBase * (0.035 + hatch * 0.1 + rim * 0.32 + fres * 0.16);
+    float lit = energy * (0.28 + hatch * 0.22 + rim * 0.6 + fres * 0.9) * (0.85 + 0.15 * pulse * uActive);
+    vec3 col = mix(uColor, uIce, clamp(rim * 0.6 + fres * energy * 0.7, 0.0, 1.0)) * (1.0 + energy * 0.9);
+    gl_FragColor = vec4(col, idle + lit);
+  }`;
 
-      // --- ARTI SUPERIORI ---
-      sym(function (s, L) {
-        var ua = s > 0 ? B_UAL : B_UAR, fa = s > 0 ? B_FAL : B_FAR, h = s > 0 ? B_HL : B_HR;
-        var sh = J['sh' + L], el = J['el' + L], wr = J['wr' + L], d = norm(sub(wr, el));
-        C(ua, add(sh, mul(d, 0.03)), el, 0.045, 0.036, { g: 0.88, mu: [M_BIC, M_TRI, 0] });
-        EA(ua, sh, el, 0.56, [0, 0, 0.021], 0.085, 0.036, 0.036, { g: 0.8, mu: M_BIC });
-        EA(ua, sh, el, 0.43, [s * 0.004, 0, -0.022], 0.1, 0.038, 0.036, { g: 0.82, mu: M_TRI });
-        EA(ua, sh, el, 0.72, [s * 0.012, 0.004, 0.006], 0.05, 0.03, 0.028, { g: 0.85, mu: M_BIC });
-        C(fa, el, wr, 0.041, 0.026, { mu: M_FORE });
-        EA(fa, el, wr, 0.27, [s * 0.006, 0, 0.008], 0.085, 0.04, 0.036, { g: 0.88, mu: M_FORE });
-        E(fa, add(el, [0, 0.002, -0.028]), [0.018, 0.022, 0.016], null, { k: 0.018, mu: M_FORE });
-        // mano (pugno chiuso)
-        EA(h, wr, add(wr, mul(d, 0.1)), 0.42, [0, 0, 0], 0.048, 0.022, 0.042, { k: 0.02, dens: 1.2, mu: M_FORE });
-        EA(h, wr, add(wr, mul(d, 0.1)), 0.86, [s * -0.012, 0, 0.002], 0.032, 0.027, 0.041, { k: 0.018, dens: 1.2, mu: M_FORE });
-        C(h, add(add(wr, mul(d, 0.03)), [0, 0, 0.03]), add(add(wr, mul(d, 0.085)), [s * -0.016, 0, 0.034]), 0.012, 0.01, { k: 0.012 });
-      });
-      // --- ARTI INFERIORI ---
-      sym(function (s, L) {
-        var th = s > 0 ? B_THL : B_THR, sh = s > 0 ? B_SHL : B_SHR, ft = s > 0 ? B_FTL : B_FTR;
-        var hip = J['hip' + L], knee = J['knee' + L], ank = J['ankle' + L];
-        C(th, add(hip, [s * 0.014, -0.035, 0]), knee, 0.078, 0.05, { g: 0.92, mu: [M_QUAD, M_HAM, -0.05, M_ADD, 0.55, 0.64] });
-        EA(th, hip, knee, 0.42, [0, 0, 0.045], 0.17, 0.042, 0.036, { g: 0.86, mu: M_QUAD });
-        EA(th, hip, knee, 0.5, [s * 0.04, 0, 0.008], 0.17, 0.04, 0.05, { g: 0.86, mu: M_QUAD });
-        EA(th, hip, knee, 0.8, [s * -0.028, 0, 0.028], 0.075, 0.036, 0.034, { g: 0.82, mu: M_QUAD });
-        EA(th, hip, knee, 0.5, [s * 0.005, 0, -0.042], 0.17, 0.05, 0.042, { g: 0.88, mu: M_HAM });
-        EA(th, hip, knee, 0.24, [s * -0.04, 0, 0], 0.12, 0.04, 0.05, { g: 0.95, mu: M_ADD });
-        EA(th, hip, knee, 0.42, [s * -0.034, 0, 0.004], 0.12, 0.036, 0.042, { g: 0.92, mu: M_ADD });
-        E([sh, th, 0.45], add(knee, [0, 0.012, 0.045]), [0.026, 0.03, 0.016], null, { k: 0.018, mu: M_QUAD });
-        C(sh, knee, ank, 0.048, 0.03, { mu: [0, M_CALF, -0.1] });
-        EA(sh, knee, ank, 0.27, [s * -0.016, 0, -0.036], 0.1, 0.034, 0.036, { g: 0.88, mu: M_CALF });
-        EA(sh, knee, ank, 0.25, [s * 0.018, 0, -0.032], 0.09, 0.03, 0.032, { g: 0.88, mu: M_CALF });
-        EA(sh, knee, ank, 0.3, [s * 0.012, 0, 0.026], 0.12, 0.022, 0.02);
-        E([ft, sh, 0.5], add(ank, [s * 0.026, 0, 0]), [0.016, 0.018, 0.016], null, { k: 0.012 });
-        E([ft, sh, 0.5], add(ank, [s * -0.022, 0.008, 0]), [0.016, 0.018, 0.016], null, { k: 0.012 });
-        E(ft, add(ank, [0, -0.048, -0.038]), [0.029, 0.034, 0.04]);
-        E(ft, add(ank, [s * 0.004, -0.05, 0.05]), [0.034, 0.028, 0.095], Rx(-0.16));
-        E(ft, add(ank, [s * -0.004, -0.06, 0.05]), [0.03, 0.016, 0.08], null, { k: 0.02 });
-        E(ft, add(ank, [s * 0.008, -0.066, 0.138]), [0.04, 0.018, 0.042], Rz(s * 0.06));
-        E(ft, add(ank, [s * -0.012, -0.066, 0.172]), [0.017, 0.014, 0.02], null, { k: 0.012 });
-      });
+const POINTS_VS = /* glsl */`
+  attribute float aRand; uniform float uTime; uniform float uPR; varying float vA;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mv;
+    vA = 0.55 + 0.45 * sin(uTime * 2.0 + aRand * 40.0);
+    gl_PointSize = 2.2 * uPR * (3.2 / -mv.z);
+  }`;
+const POINTS_FS = /* glsl */`
+  uniform vec3 uColor; varying float vA;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    gl_FragColor = vec4(uColor, (1.0 - d * 2.0) * 0.4 * vA);
+  }`;
 
-      // pre-calcolo
-      P.forEach(function (p) {
-        if (p.t === 0) {
-          p.cx = p.c[0]; p.cy = p.c[1]; p.cz = p.c[2];
-          p.bx = p.cx; p.by = p.cy; p.bz = p.cz; p.br = Math.max(p.r[0], p.r[1], p.r[2]);
-          var a = p.r[0], b = p.r[1], c = p.r[2], q = 1.6075;
-          p.area = 4 * PI * Math.pow((Math.pow(a * b, q) + Math.pow(a * c, q) + Math.pow(b * c, q)) / 3, 1 / q);
-        } else {
-          var ab = sub(p.bb, p.a), L = len(ab);
-          p.bx = (p.a[0] + p.bb[0]) / 2; p.by = (p.a[1] + p.bb[1]) / 2; p.bz = (p.a[2] + p.bb[2]) / 2;
-          p.br = L / 2 + Math.max(p.ra, p.rb);
-          p.area = PI * (p.ra + p.rb) * L + 2 * PI * (p.ra * p.ra + p.rb * p.rb);
-          p.L = L;
-        }
-      });
-      return P;
-    }
-    function variant(P, before) {
-      return P.map(function (p) {
-        var g = before ? p.g : 1, q = Object.assign({}, p);
-        if (p.t === 0) { q.r = mul(p.r, g); q.br = p.br * g; }
-        else { q.ra = p.ra * g; q.rb = p.rb * g; q.br = p.L / 2 + Math.max(q.ra, q.rb); }
-        prepPrim(q); return q;
-      });
-    }
-    function prepPrim(p) {
-      if (p.t === 0) {
-        p.rx = p.r[0]; p.ry = p.r[1]; p.rz = p.r[2];
-        p.m0 = p.Rw[0]; p.m1 = p.Rw[1]; p.m2 = p.Rw[2]; p.m3 = p.Rw[3]; p.m4 = p.Rw[4]; p.m5 = p.Rw[5]; p.m6 = p.Rw[6]; p.m7 = p.Rw[7]; p.m8 = p.Rw[8];
-      } else {
-        var a = p.a, b = p.bb;
-        p.ax = a[0]; p.ay = a[1]; p.az = a[2];
-        p.bax = b[0] - a[0]; p.bay = b[1] - a[1]; p.baz = b[2] - a[2];
-        p.l2 = p.bax * p.bax + p.bay * p.bay + p.baz * p.baz;
-        p.rr = p.ra - p.rb; p.a2 = p.l2 - p.rr * p.rr; p.il2 = 1 / p.l2;
-      }
-    }
+const DISC_VS = /* glsl */`
+  varying vec2 vP;
+  void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+/* Base olografica: anelli, raggi, radar, impulso */
+const DISC_FS = /* glsl */`
+  uniform float uTime; uniform vec3 uColor; uniform vec3 uIce; varying vec2 vP;
+  float lineAA(float x, float w) { float g = abs(fract(x + 0.5) - 0.5); return 1.0 - smoothstep(0.0, w, g); }
+  void main() {
+    float r = length(vP);
+    float ang = atan(vP.y, vP.x);
+    float fr = fwidth(r);
+    float rings = lineAA(r * 13.0, fr * 13.0 * 1.2);
+    float aa = ang / 6.2831853 * 64.0;
+    float spokes = lineAA(aa, (fr / max(r, 0.02)) * (64.0 / 6.2831853) * 1.2) * smoothstep(0.22, 0.5, r);
+    float inner = smoothstep(0.82, 0.3, r);
+    float sweep = pow(max(0.0, cos(ang - uTime * 0.8)), 30.0) * smoothstep(0.08, 0.7, r) * inner;
+    float pr = fract(uTime * 0.22);
+    float pulse = exp(-pow((r - pr * 0.82) * 30.0, 2.0)) * (1.0 - pr);
+    float core = exp(-r * r * 16.0);
+    float dash = step(0.45, fract(ang / 6.2831853 * 56.0 - uTime * 0.04));
+    float band = 1.0 - smoothstep(0.003, 0.003 + fr * 1.5, abs(r - 0.79));
+    float thin = 1.0 - smoothstep(0.0, fr * 1.5, abs(r - 0.84));
+    float a = (rings * 0.2 + spokes * 0.07) * inner + sweep * 0.22 + pulse * 0.3 * inner + core * 0.45 + band * dash * 0.5 + thin * 0.22;
+    vec3 col = mix(uColor, uIce, clamp(core * 0.7 + sweep * 0.5 + band * 0.3, 0.0, 1.0));
+    gl_FragColor = vec4(col, a);
+  }`;
 
-    // SDF (valutazione sequenziale con smooth-union / smooth-subtraction)
-    var DIST = new Float32Array(256);
-    function sdfPrim(p, x, y, z) {
-      if (p.t === 0) {
-        var dx = x - p.cx, dy = y - p.cy, dz = z - p.cz;
-        var lx = p.m0 * dx + p.m1 * dy + p.m2 * dz, ly = p.m3 * dx + p.m4 * dy + p.m5 * dz, lz = p.m6 * dx + p.m7 * dy + p.m8 * dz;
-        var ax = lx / p.rx, ay = ly / p.ry, az = lz / p.rz;
-        var k0 = Math.sqrt(ax * ax + ay * ay + az * az);
-        var bx = ax / p.rx, by = ay / p.ry, bz = az / p.rz;
-        var k1 = Math.sqrt(bx * bx + by * by + bz * bz);
-        return k1 > 1e-9 ? k0 * (k0 - 1) / k1 : -Math.min(p.rx, p.ry, p.rz);
-      }
-      var pax = x - p.ax, pay = y - p.ay, paz = z - p.az;
-      var yy = pax * p.bax + pay * p.bay + paz * p.baz, zz = yy - p.l2;
-      var xvx = pax * p.l2 - p.bax * yy, xvy = pay * p.l2 - p.bay * yy, xvz = paz * p.l2 - p.baz * yy;
-      var x2 = xvx * xvx + xvy * xvy + xvz * xvz, y2 = yy * yy * p.l2, z2 = zz * zz * p.l2;
-      var k = (p.rr > 0 ? 1 : (p.rr < 0 ? -1 : 0)) * p.rr * p.rr * x2;
-      if ((zz > 0 ? 1 : -1) * p.a2 * z2 > k) return Math.sqrt(x2 + z2) * p.il2 - p.rb;
-      if ((yy > 0 ? 1 : -1) * p.a2 * y2 < k) return Math.sqrt(x2 + y2) * p.il2 - p.ra;
-      return (Math.sqrt(x2 * p.a2 * p.il2) + yy * p.rr) * p.il2 - p.ra;
-    }
-    var REC = null;
-    function buildGrid(P) {
-      var G = { x0: -0.9, y0: -0.1, z0: -0.36, cs: 0.04, nx: 45, ny: 51, nz: 18 };
-      var half = G.cs * 0.8661, margin = 0.075, cells = new Array(G.nx * G.ny * G.nz);
-      for (var ix = 0; ix < G.nx; ix++) for (var iy = 0; iy < G.ny; iy++) for (var iz = 0; iz < G.nz; iz++) {
-        var cx = G.x0 + (ix + 0.5) * G.cs, cy = G.y0 + (iy + 0.5) * G.cs, cz = G.z0 + (iz + 0.5) * G.cs, l = [];
-        for (var i = 0; i < P.length; i++) {
-          var p = P[i], dx = cx - p.bx, dy = cy - p.by, dz = cz - p.bz;
-          if (Math.sqrt(dx * dx + dy * dy + dz * dz) - p.br < half + margin) l.push(i);
-        }
-        cells[(ix * G.ny + iy) * G.nz + iz] = new Int16Array(l);
-      }
-      var all = []; for (var k = 0; k < P.length; k++) all.push(k);
-      G.all = new Int16Array(all); G.cells = cells; P.grid = G;
-    }
-    function sdf(P, x, y, z, rec) {
-      var G = P.grid, ix = Math.floor((x - G.x0) / G.cs), iy = Math.floor((y - G.y0) / G.cs), iz = Math.floor((z - G.z0) / G.cs);
-      var list = (ix < 0 || iy < 0 || iz < 0 || ix >= G.nx || iy >= G.ny || iz >= G.nz) ? G.all : G.cells[(ix * G.ny + iy) * G.nz + iz];
-      if (rec) REC = list;
-      var d = 1e9;
-      for (var li = 0, n = list.length; li < n; li++) {
-        var i = list[li], p = P[i];
-        var ex = x - p.bx, ey = y - p.by, ez = z - p.bz;
-        var bd = Math.sqrt(ex * ex + ey * ey + ez * ez) - p.br;
-        if (rec) DIST[i] = 1e9;
-        if (p.op === 0) {
-          if (bd >= d + p.k && !(rec && bd < 0.06)) continue;
-          var di = sdfPrim(p, x, y, z);
-          if (rec) DIST[i] = di;
-          var h = p.k - Math.abs(d - di);
-          d = h > 0 ? Math.min(d, di) - h * h * 0.25 / p.k : Math.min(d, di);
-        } else {
-          if (bd >= -d + p.k) continue;
-          var ds = -sdfPrim(p, x, y, z);
-          var h2 = p.k - Math.abs(d - ds);
-          d = h2 > 0 ? Math.max(d, ds) + h2 * h2 * 0.25 / p.k : Math.max(d, ds);
-        }
-      }
-      return d;
-    }
-    var TE = 0.0012, TG = [0, 0, 0, 0];
-    function tetra(P, x, y, z) {
-      var a = sdf(P, x + TE, y - TE, z - TE), b = sdf(P, x - TE, y - TE, z + TE), c = sdf(P, x - TE, y + TE, z - TE), e = sdf(P, x + TE, y + TE, z + TE);
-      var nx = a - b - c + e, ny = -a - b + c + e, nz = -a + b - c + e, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-      TG[0] = nx / l; TG[1] = ny / l; TG[2] = nz / l; TG[3] = (a + b + c + e) * 0.25;
-      return TG;
-    }
+const COLUMN_VS = /* glsl */`
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const COLUMN_FS = /* glsl */`
+  uniform float uTime; uniform vec3 uColor; varying vec2 vUv;
+  void main() {
+    float fade = pow(1.0 - vUv.y, 2.4);
+    float streak = 0.5 + 0.5 * sin(vUv.x * 6.2831853 * 24.0 + uTime * 0.6);
+    gl_FragColor = vec4(uColor, fade * (0.05 + streak * 0.035));
+  }`;
 
-    // campionamento sulla superficie di una primitiva
-    function samplePrim(p, R) {
-      if (p.t === 0) {
-        var fmax = Math.max(p.r[1] * p.r[2], p.r[0] * p.r[2], p.r[0] * p.r[1]);
-        for (var g = 0; g < 30; g++) {
-          var u = R() * 2 - 1, th = R() * 2 * PI, s = Math.sqrt(1 - u * u);
-          var ux = s * Math.cos(th), uy = s * Math.sin(th), uz = u;
-          var f = Math.sqrt(Math.pow(p.r[1] * p.r[2] * ux, 2) + Math.pow(p.r[0] * p.r[2] * uy, 2) + Math.pow(p.r[0] * p.r[1] * uz, 2));
-          if (R() * fmax <= f || g === 29) {
-            var l = [ux * p.r[0], uy * p.r[1], uz * p.r[2]];
-            return add(p.c, mv(p.Rl, l));
-          }
-        }
-      }
-      var ab = sub(p.bb, p.a), ax = norm(ab), L = p.L;
-      var side = PI * (p.ra + p.rb) * L, capA = 2 * PI * p.ra * p.ra, capB = 2 * PI * p.rb * p.rb, tot = side + capA + capB;
-      var pick = R() * tot, w;
-      var hlp = Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-      var u1 = norm(cross(ax, hlp)), u2 = cross(ax, u1);
-      if (pick < side) {
-        var rm = Math.max(p.ra, p.rb), t, r;
-        for (var k = 0; k < 20; k++) { t = R(); r = mix(p.ra, p.rb, t); if (R() * rm <= r) break; }
-        var phi = R() * 2 * PI;
-        return add(add(p.a, mul(ab, t)), add(mul(u1, Math.cos(phi) * r), mul(u2, Math.sin(phi) * r)));
-      }
-      var isA = pick < side + capA, rc = isA ? p.ra : p.rb, ctr = isA ? p.a : p.bb;
-      for (var q = 0; q < 20; q++) {
-        var zz = R() * 2 - 1, tt = R() * 2 * PI, ss = Math.sqrt(1 - zz * zz);
-        w = [ss * Math.cos(tt), ss * Math.sin(tt), zz];
-        var dd = dot(w, ax);
-        if ((isA && dd < 0) || (!isA && dd > 0)) break;
-      }
-      return add(ctr, mul(w, rc));
-    }
+const PARTICLE_VS = /* glsl */`
+  attribute vec4 aSeed; uniform float uTime; uniform float uPR; varying float vA;
+  void main() {
+    float H = 2.2;
+    float y = mod(aSeed.z + uTime * aSeed.w, H);
+    vec4 mv = modelViewMatrix * vec4(aSeed.x, y, aSeed.y, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = (1.5 + aSeed.w * 20.0) * uPR * (3.5 / -mv.z);
+    vA = smoothstep(0.0, 0.25, y) * smoothstep(H, H - 0.7, y);
+  }`;
+const PARTICLE_FS = /* glsl */`
+  uniform vec3 uColor; varying float vA;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    gl_FragColor = vec4(uColor, (1.0 - d * 2.0) * vA * 0.55);
+  }`;
 
-    /* ------------------------------------------------------------------
-       GENERAZIONE NUVOLA DI PUNTI DEL CORPO
-       ------------------------------------------------------------------ */
-    var STRIDE = 16; // pos3 nrm3 mor3 skin3 rnd4
-    function generateBody(N, seed) {
-      var R = rng(seed || 7);
-      var base = buildPrims();
-      var A = variant(base, false), Bv = variant(base, true);
-      buildGrid(A); buildGrid(Bv);
-      var weights = A.map(function (p) { return p.op === 0 ? p.area * p.dens : 0; });
-      var cum = [], tot = 0;
-      weights.forEach(function (w) { tot += w; cum.push(tot); });
-      var out = new Float32Array(N * STRIDE), n = 0, tries = 0, bw = new Float32Array(NB);
-      var acc = 0;
-      while (n < N && tries < N * 8) {
-        tries++;
-        var r = R() * tot, i = 0;
-        var lo = 0, hi = cum.length - 1;
-        while (lo < hi) { var mid = (lo + hi) >> 1; if (cum[mid] < r) lo = mid + 1; else hi = mid; }
-        i = lo;
-        var p = samplePrim(A[i], R);
-        sdf(A, p[0], p[1], p[2], true);
-        var buried = false, j, li, RL = REC;
-        for (li = 0; li < RL.length; li++) { j = RL[li]; if (j !== i && A[j].op === 0 && DIST[j] < -0.0035) { buried = true; break; } }
-        if (buried) continue;
-        var x = p[0], y = p[1], z = p[2], g;
-        g = tetra(A, x, y, z); x -= g[0] * g[3]; y -= g[1] * g[3]; z -= g[2] * g[3];
-        g = tetra(A, x, y, z);
-        if (Math.abs(g[3]) > 0.0025) continue;
-        var nx = g[0], ny = g[1], nz = g[2];
-        // pesi di skinning
-        var dmin = sdf(A, x, y, z, true), bestD = 1e9; RL = REC;
-        for (li = 0; li < RL.length; li++) { j = RL[li]; if (A[j].op === 0 && DIST[j] < bestD) bestD = DIST[j]; }
-        bw.fill(0);
-        for (li = 0; li < RL.length; li++) {
-          j = RL[li];
-          var q = A[j]; if (q.op !== 0) continue;
-          var dj = DIST[j] - bestD; if (dj > 0.05) continue;
-          var wj = Math.exp(-dj / 0.011);
-          bw[q.b[0]] += wj * (1 - q.b[2]); bw[q.b[1]] += wj * q.b[2];
-        }
-        var b0 = 0, b1 = 0, w0 = -1, w1 = -1;
-        for (j = 0; j < NB; j++) {
-          if (bw[j] > w0) { w1 = w0; b1 = b0; w0 = bw[j]; b0 = j; }
-          else if (bw[j] > w1) { w1 = bw[j]; b1 = j; }
-        }
-        if (w1 <= 0) { b1 = b0; w1 = 0; }
-        var wt = w1 / (w0 + w1);
-        // morph verso il fisico "prima"
-        var mx = x, my = y, mz = z;
-        g = tetra(Bv, mx, my, mz); var gx = g[0], gy = g[1], gz = g[2];
-        mx -= gx * g[3]; my -= gy * g[3]; mz -= gz * g[3];
-        var d2 = sdf(Bv, mx, my, mz); mx -= gx * d2; my -= gy * d2; mz -= gz * d2;
-        var mu = A[i].mu, mid = 0;
-        if (typeof mu === 'number') mid = mu; else if (mu) {
-          mid = nz > mu[2] ? mu[0] : mu[1];
-          // [davanti, dietro, soglia Z, mediale, soglia mediale, quota minima]: interno coscia
-          if (mu.length > 3 && -(x < 0 ? -1 : 1) * nx > mu[4] && y > (mu[5] || -9)) mid = mu[3];
-        }
-        var o = n * STRIDE;
-        out[o] = x; out[o + 1] = y; out[o + 2] = z;
-        out[o + 3] = nx; out[o + 4] = ny; out[o + 5] = nz;
-        out[o + 6] = mx - x; out[o + 7] = my - y; out[o + 8] = mz - z;
-        out[o + 9] = b0; out[o + 10] = b1; out[o + 11] = wt;
-        out[o + 12] = R(); out[o + 13] = R(); out[o + 14] = R(); out[o + 15] = -mid;
-        n++;
-      }
-      return { data: out, count: n };
-    }
+/* ---------------- MATERIALI ---------------- */
+const holoMatOpts = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, extensions: { derivatives: true } };
 
-    /* ------------------------------------------------------------------
-       BILANCIERE (asse X) E PANCA
-       ------------------------------------------------------------------ */
-    var PLATE = { 25: [0.225, 0.034], 20: [0.225, 0.028], 15: [0.2, 0.026], 10: [0.163, 0.024], 5: [0.115, 0.022], 2.5: [0.095, 0.018], 1.25: [0.08, 0.014] };
-    function Pusher(cap, group, bone) { this.a = []; this.group = group; this.bone = bone; this.R = rng(11 + group); }
-    Pusher.prototype.p = function (x, y, z, nx, ny, nz, bright) {
-      var R = this.R;
-      this.a.push(x, y, z, nx, ny, nz, 0, 0, 0, this.bone, this.bone, 0, R(), R(), bright ? 0.999 : R() * 0.98, this.group);
-    };
-    function makeBarbell(plates) {
-      var P = new Pusher(0, 1, B_BAR), R = P.R, i, a, x;
-      function ring(x0, x1, r, n, out) {
-        for (i = 0; i < n; i++) { a = R() * 2 * PI; x = mix(x0, x1, R()); P.p(x, Math.cos(a) * r, Math.sin(a) * r, 0, Math.cos(a), Math.sin(a)); }
-      }
-      function disk(xx, r0, r1, n, nx) {
-        for (i = 0; i < n; i++) {
-          a = R() * 2 * PI; var rr = Math.sqrt(mix(r0 * r0, r1 * r1, R()));
-          P.p(xx, Math.cos(a) * rr, Math.sin(a) * rr, nx, 0, 0);
-        }
-      }
-      function circle(xx, r, n, nx) { for (i = 0; i < n; i++) { a = (i / n) * 2 * PI; P.p(xx, Math.cos(a) * r, Math.sin(a) * r, nx, 0, 0, true); } }
-      ring(-0.645, 0.645, 0.0145, 1100);
-      [-1, 1].forEach(function (s) {
-        ring(s * 0.645, s * 0.675, 0.04, 90); disk(s * 0.645, 0.0145, 0.04, 40, -s); disk(s * 0.675, 0.025, 0.04, 40, s);
-        ring(s * 0.675, s * 1.08, 0.025, 360); disk(s * 1.08, 0, 0.025, 30, s);
-        var xo = 0.678;
-        plates.forEach(function (kg) {
-          var d = PLATE[kg]; if (!d) return;
-          var r = d[0], t = d[1], x0 = s * xo, x1 = s * (xo + t), area = r * r;
-          ring(x0, x1, r, Math.round(260 * r / 0.225 + 40));
-          [x0, x1].forEach(function (xx, k) {
-            var nx = k === 0 ? -s : s;
-            disk(xx, 0.026, r, Math.round(420 * area / 0.0506 + 30), nx);
-            circle(xx, r * 0.94, Math.round(110 * r / 0.225 + 24), nx);
-            circle(xx, r * 0.42, Math.round(60 * r / 0.225 + 16), nx);
-            circle(xx, 0.03, 18, nx);
-          });
-          xo += t + 0.002;
-        });
-      });
-      return new Float32Array(P.a);
-    }
-    function makeBench() {
-      var P = new Pusher(0, 2, B_PROP), R = P.R;
-      function box(x0, x1, y0, y1, z0, z1, n) {
-        var sx = x1 - x0, sy = y1 - y0, sz = z1 - z0, A = [sy * sz, sy * sz, sx * sz, sx * sz, sx * sy, sx * sy], T = A.reduce(function (s, v) { return s + v; }, 0);
-        for (var i = 0; i < n; i++) {
-          var r = R() * T, f = 0; while (r > A[f] && f < 5) { r -= A[f]; f++; }
-          var u = R(), v = R(), edge = R() < 0.3;
-          if (edge) { u = u < 0.5 ? 0 : 1; }
-          var x = mix(x0, x1, u), y = mix(y0, y1, v), z = mix(z0, z1, R());
-          if (f === 0) P.p(x0, mix(y0, y1, u), mix(z0, z1, v), -1, 0, 0);
-          else if (f === 1) P.p(x1, mix(y0, y1, u), mix(z0, z1, v), 1, 0, 0);
-          else if (f === 2) P.p(mix(x0, x1, u), y0, mix(z0, z1, v), 0, -1, 0);
-          else if (f === 3) P.p(mix(x0, x1, u), y1, mix(z0, z1, v), 0, 1, 0);
-          else if (f === 4) P.p(mix(x0, x1, u), mix(y0, y1, v), z0, 0, 0, -1);
-          else P.p(mix(x0, x1, u), mix(y0, y1, v), z1, 0, 0, 1);
-        }
-      }
-      box(-0.135, 0.135, 0.385, 0.445, -0.66, 0.44, 2600);
-      box(-0.03, 0.03, 0.02, 0.385, -0.5, -0.44, 220); box(-0.03, 0.03, 0.02, 0.385, 0.3, 0.36, 220);
-      box(-0.24, 0.24, 0.0, 0.04, -0.5, -0.44, 160); box(-0.24, 0.24, 0.0, 0.04, 0.3, 0.36, 160);
-      [-1, 1].forEach(function (s) {
-        box(s * 0.56 - 0.025, s * 0.56 + 0.025, 0, 1.24, -0.46, -0.41, 420);
-        box(s * 0.56 - 0.025, s * 0.56 + 0.025, 1.12, 1.15, -0.41, -0.33, 60);
-        box(s * 0.56 - 0.3, s * 0.56 + 0.3, 0, 0.04, -0.46, -0.41, 120);
-      });
-      return new Float32Array(P.a);
-    }
-
-    /* ------------------------------------------------------------------
-       PAVIMENTO DEL LABORATORIO (griglia a punti, gruppo 3)
-       ------------------------------------------------------------------ */
-    function makeGrid() {
-      var P = new Pusher(0, 3, B_PROP), R = P.R, i, k, x, z, Rm = 3.3;
-      for (k = -8; k <= 8; k++) {
-        var c = k * 0.4, half = Math.sqrt(Math.max(0, Rm * Rm - c * c));
-        for (x = -half; x <= half; x += 0.034) { P.p(x + (R() - 0.5) * 0.004, 0.002, c, 0, 1, 0); P.p(c, 0.002, x + (R() - 0.5) * 0.004, 0, 1, 0); }
-      }
-      [0.62, 1.25, 2.1].forEach(function (r) {
-        var n = Math.round(2 * PI * r / 0.022);
-        for (i = 0; i < n; i++) { var a = i / n * 2 * PI; P.p(Math.cos(a) * r, 0.002, Math.sin(a) * r, 0, 1, 0, true); }
-      });
-      return new Float32Array(P.a);
-    }
-
-    /* ------------------------------------------------------------------
-       FORME: le stesse particelle dell'atleta diventano altri oggetti.
-       Ogni punto: x, y, z, normale+intensità compresse in un float.
-       ------------------------------------------------------------------ */
-    function packN(nx, ny, nz, I) {
-      var th = Math.acos(clamp(nz, -1, 1)), ph = Math.atan2(ny, nx);
-      var a = Math.round(th / PI * 255), b = Math.round((ph + PI) / (2 * PI) * 255), c = Math.round(clamp(I, 0, 1) * 255);
-      return a * 65536 + b * 256 + c;
-    }
-    function FormBuf(n) { this.d = new Float32Array(n * 4); this.n = 0; this.cap = n; }
-    FormBuf.prototype.p = function (x, y, z, nx, ny, nz, I) {
-      if (this.n >= this.cap) return;
-      var o = this.n * 4, d = this.d;
-      d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = packN(nx, ny, nz, I == null ? 0.6 : I);
-      this.n++;
-    };
-    // campionamento per parti pesate (area) fino a N punti
-    function sampleParts(parts, N, R) {
-      var F = new FormBuf(N), tot = 0, cum = [], i;
-      parts.forEach(function (p) { tot += p.w; cum.push(tot); });
-      for (i = 0; i < N; i++) {
-        var r = R() * tot, lo = 0, hi = cum.length - 1;
-        while (lo < hi) { var mid = (lo + hi) >> 1; if (cum[mid] < r) lo = mid + 1; else hi = mid; }
-        parts[lo].f(F, R);
-      }
-      return F.d;
-    }
-    // bilanciere gigante (asse X) con i dischi calcolati dal tool 1RM
-    function barbellForm(plates, N, seed) {
-      var R = rng(seed || 21), parts = [], Y = 0.93;
-      function cyl(x0, x1, r, w, I, knurl) {
-        parts.push({ w: w, f: function (F, R) {
-          var a = R() * 2 * PI, x = mix(x0, x1, R()), c = Math.cos(a), s = Math.sin(a), ii = I;
-          if (knurl) ii *= 0.55 + 0.45 * (Math.sin(x * 260) > 0.2 ? 1 : 0.35);
-          F.p(x, Y + c * r, s * r, 0, c, s, ii);
-        } });
-      }
-      function disk(x, r0, r1, nx, w, I, grooves) {
-        parts.push({ w: w, f: function (F, R) {
-          var a = R() * 2 * PI, rr = Math.sqrt(mix(r0 * r0, r1 * r1, R())), ii = I;
-          if (grooves) { var g = rr / r1; if (Math.abs(g - 0.42) < 0.03 || Math.abs(g - 0.94) < 0.02 || Math.abs(g - 0.7) < 0.008) ii = 1; }
-          F.p(x, Y + Math.cos(a) * rr, Math.sin(a) * rr, nx, 0, 0, ii);
-        } });
-      }
-      cyl(-0.645, 0.645, 0.0145, 0.6, 0.55, true);
-      [-1, 1].forEach(function (s) {
-        cyl(s * 0.645, s * 0.675, 0.04, 0.08, 0.9); disk(s * 0.645, 0.0145, 0.04, -s, 0.03, 0.8); disk(s * 0.675, 0.025, 0.04, s, 0.03, 0.8);
-        cyl(s * 0.675, s * 1.08, 0.025, 0.55, 0.7); disk(s * 1.08, 0, 0.025, s, 0.02, 1);
-        var xo = 0.678;
-        plates.forEach(function (kg) {
-          var d = PLATE[kg]; if (!d) return;
-          var r = d[0], t = d[1], x0 = s * xo, x1 = s * (xo + t), area = r * r / 0.0506;
-          cyl(x0, x1, r, 0.55 * r / 0.225, 1);
-          disk(x0, 0.026, r, -s, 1.45 * area, 0.45, true);
-          disk(x1, 0.026, r, s, 1.45 * area, 0.45, true);
-          xo += t + 0.002;
-        });
-        // collare di serraggio
-        var xc = s * (xo + 0.004);
-        cyl(xc, s * (xo + 0.03), 0.045, 0.06, 1);
-      });
-      return sampleParts(parts, N, R);
-    }
-    // paesaggio di dati: la curva di progressione diventa una catena montuosa
-    function terrainForm(N, seed) {
-      var R = rng(seed || 31), F = new FormBuf(N), Y0 = 0.38, i;
-      function hgt(x, z) {
-        var u = (x + 2.4) / 4.8, trend = 0.08 + 0.62 * Math.pow(clamp(u, 0, 1), 1.35);
-        var ridge = 1 - Math.abs(Math.sin(x * 2.3 + Math.sin(z * 1.7) * 1.1));
-        var r2 = 1 - Math.abs(Math.sin(x * 5.1 - z * 3.3 + 1.7));
-        var fall = Math.exp(-Math.pow((z + 0.35) / 0.95, 2));
-        return Y0 + (trend * (0.55 + 0.45 * ridge) + 0.12 * r2 * r2) * fall;
-      }
-      for (i = 0; i < N; i++) {
-        var x = (R() * 2 - 1) * 2.4, z = mix(-1.7, 0.9, R()), y = hgt(x, z), e = 0.01;
-        var gx = (hgt(x + e, z) - hgt(x - e, z)) / (2 * e), gz = (hgt(x, z + e) - hgt(x, z - e)) / (2 * e);
-        var nl = Math.sqrt(gx * gx + 1 + gz * gz), con = Math.abs(((y - Y0) * 14) % 1 - 0.5) > 0.44 ? 1 : 0;
-        var I = clamp(0.28 + Math.sqrt(gx * gx + gz * gz) * 0.35 + con * 0.6, 0, 1);
-        if (R() < 0.12) { y = Y0 - 0.002; I = 0.22; gx = gz = 0; nl = 1; }
-        F.p(x, y, z, -gx / nl, 1 / nl, -gz / nl, I);
-      }
-      return F.d;
-    }
-    // portale: anello luminoso con un vortice di particelle al centro
-    function ringForm(N, seed) {
-      var R = rng(seed || 41), F = new FormBuf(N), Y = 0.93, i;
-      for (i = 0; i < N; i++) {
-        var u = R(), a = R() * 2 * PI;
-        if (u < 0.5) {
-          var b = R() * 2 * PI, r0 = 0.86, r1 = 0.055 * (0.6 + 0.4 * R());
-          var cx = Math.cos(a), sy = Math.sin(a);
-          F.p(cx * (r0 + Math.cos(b) * r1), Y + sy * (r0 + Math.cos(b) * r1), Math.sin(b) * r1, cx * Math.cos(b), sy * Math.cos(b), Math.sin(b), 0.75 + 0.25 * R());
-        } else if (u < 0.66) {
-          var rr = [1.08, 1.22, 1.4][Math.floor(R() * 3)];
-          F.p(Math.cos(a) * rr, Y + Math.sin(a) * rr, (R() - 0.5) * 0.01, 0, 0, 1, Math.sin(a * 9) > 0.6 ? 1 : 0.35);
-        } else {
-          var t = R(), rad = 0.04 + 0.78 * Math.pow(t, 0.7), an = a + t * 7.5, dz = -0.9 * (1 - t) * (1 - t);
-          F.p(Math.cos(an) * rad, Y + Math.sin(an) * rad, dz, 0, 0, 1, 0.3 + 0.5 * (1 - t));
-        }
-      }
-      return F.d;
-    }
-    // da maschera (immagine) a nuvola in rilievo: ritratti dei coach e logo
-    // px: Uint8 RGBA, w×h; mask(i) → 0..1; lum(i) → 0..1
-    function imageForm(px, w, h, opt, N, seed) {
-      var R = rng(seed || 51), i, x, y, n = w * h;
-      var M = new Float32Array(n), L = new Float32Array(n);
-      for (i = 0; i < n; i++) {
-        var r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, al = px[i * 4 + 3] / 255;
-        L[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-        M[i] = al;
-      }
-      if (opt.whiteBg) {
-        // sfondo chiaro: riempimento dai bordi sui pixel quasi bianchi e poco saturi
-        var bg = new Uint8Array(n), st = [];
-        var isBg = function (j) { var r = px[j * 4], g = px[j * 4 + 1], b = px[j * 4 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx > 196 && (mx - mn) < 34; };
-        for (x = 0; x < w; x++) { st.push(x, (h - 1) * w + x); }
-        for (y = 0; y < h; y++) { st.push(y * w, y * w + w - 1); }
-        while (st.length) {
-          var j = st.pop(); if (bg[j] || !isBg(j)) continue; bg[j] = 1;
-          var jx = j % w, jy = (j / w) | 0;
-          if (jx > 0) st.push(j - 1); if (jx < w - 1) st.push(j + 1); if (jy > 0) st.push(j - w); if (jy < h - 1) st.push(j + w);
-        }
-        for (i = 0; i < n; i++) M[i] = bg[i] ? 0 : 1;
-      }
-      // taglio in basso (ritratti a mezzo busto): sotto la linea la maschera sparisce
-      var cutY = h + 10;
-      if (opt.cropB) {
-        var y0 = h, y1 = 0;
-        for (i = 0; i < n; i++) if (M[i] > 0.5) { var yy0 = (i / w) | 0; if (yy0 < y0) y0 = yy0; if (yy0 > y1) y1 = yy0; }
-        if (y1 > y0) { cutY = y0 + (y1 - y0) * opt.cropB; for (i = 0; i < n; i++) if (((i / w) | 0) > cutY) M[i] = 0; }
-      }
-      // bordo e distanza dal bordo (per il rilievo)
-      var D = new Float32Array(n), Q = [], minX = w, maxX = 0, minY = h, maxY = 0;
-      for (i = 0; i < n; i++) D[i] = M[i] > 0.5 ? 1e9 : 0;
-      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-        i = y * w + x; if (M[i] <= 0.5) continue;
-        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
-        if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || M[i - 1] <= 0.5 || M[i + 1] <= 0.5 || M[i - w] <= 0.5 || M[i + w] <= 0.5) { D[i] = 1; Q.push(i); }
-      }
-      if (maxX <= minX) return null;
-      for (var q = 0; q < Q.length; q++) {
-        var c = Q[q], cx = c % w, cy = (c / w) | 0, dv = D[c] + 1;
-        if (cx > 0 && D[c - 1] > dv) { D[c - 1] = dv; Q.push(c - 1); }
-        if (cx < w - 1 && D[c + 1] > dv) { D[c + 1] = dv; Q.push(c + 1); }
-        if (cy > 0 && D[c - w] > dv) { D[c - w] = dv; Q.push(c - w); }
-        if (cy < h - 1 && D[c + w] > dv) { D[c + w] = dv; Q.push(c + w); }
-      }
-      var maxD = 1; for (i = 0; i < n; i++) if (M[i] > 0.5 && D[i] > maxD) maxD = D[i];
-      // normalizzazione della luminanza nella maschera
-      var lmin = 1, lmax = 0;
-      for (i = 0; i < n; i++) if (M[i] > 0.5) { if (L[i] < lmin) lmin = L[i]; if (L[i] > lmax) lmax = L[i]; }
-      var lr = Math.max(0.05, lmax - lmin);
-      // dettaglio locale: luminanza meno la sua media (occhi, sopracciglia, pieghe)
-      var BL = new Float32Array(n), tmp = new Float32Array(n), rad = Math.max(2, Math.round(w / 70)), xx, yy, acc2, cnt2;
-      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-        acc2 = 0; cnt2 = 0;
-        for (xx = Math.max(0, x - rad); xx <= Math.min(w - 1, x + rad); xx++) { var jj = y * w + xx; if (M[jj] > 0.5) { acc2 += L[jj]; cnt2++; } }
-        tmp[y * w + x] = cnt2 ? acc2 / cnt2 : L[y * w + x];
-      }
-      for (x = 0; x < w; x++) for (y = 0; y < h; y++) {
-        acc2 = 0; cnt2 = 0;
-        for (yy = Math.max(0, y - rad); yy <= Math.min(h - 1, y + rad); yy++) { var j3 = yy * w + x; if (M[j3] > 0.5) { acc2 += tmp[j3]; cnt2++; } }
-        BL[y * w + x] = cnt2 ? acc2 / cnt2 : tmp[y * w + x];
-      }
-      var bbH = 1;
-      function inten(i, xq, yq) {
-        var l = (L[i] - lmin) / lr, det = (L[i] - BL[i]) / lr, edge = D[i] <= 2 ? 1 : 0;
-        var gx = L[i + 1] - L[i - 1], gy = L[i + w] - L[i - w], gr = Math.min(1, Math.sqrt(gx * gx + gy * gy) * 4);
-        return clamp(0.16 + 0.62 * Math.pow(l, 1.25) + 2.1 * det + 0.25 * gr + 0.4 * edge, 0.04, 1);
-      }
-      // pesi di campionamento
-      var Wt = new Float32Array(n), tot = 0, cand = [];
-      bbH = Math.max(1, maxY - minY);
-      for (y = 1; y < h - 1; y++) for (x = 1; x < w - 1; x++) {
-        i = y * w + x; if (M[i] <= 0.5) continue;
-        var edge = D[i] <= 2 && y < cutY - 3 ? 1 : 0, wgt;
-        if (opt.flat) wgt = 1 + edge * 2.2;
-        else {
-          var I = inten(i), head = 1 - smooth(((y - minY) / bbH - 0.12) / 0.22);
-          wgt = (0.12 + I * 1.5 + edge * 0.7) * (1 + 1.6 * head);
-          if (opt.cropB) wgt *= smooth((cutY - y) / (0.1 * bbH));
-        }
-        tot += wgt; Wt[i] = tot; cand.push(i);
-      }
-      var sc = opt.height / (maxY - minY + 1), cxm = (minX + maxX) / 2, cym = (minY + maxY) / 2;
-      var F = new FormBuf(N), depth = opt.depth || 0.2;
-      for (var k = 0; k < N; k++) {
-        var rv = R() * tot, lo = 0, hi = cand.length - 1;
-        while (lo < hi) { var mid = (lo + hi) >> 1; if (Wt[cand[mid]] < rv) lo = mid + 1; else hi = mid; }
-        i = cand[lo]; x = i % w; y = (i / w) | 0;
-        var jx2 = x + R() - 0.5, jy2 = y + R() - 0.5;
-        var l2 = (L[i] - lmin) / lr, ed2 = D[i] <= 2 ? 1 : 0;
-        var I2 = opt.flat ? (opt.colorI ? opt.colorI(px, i) : (opt.blueI != null ? (px[i * 4 + 2] > px[i * 4] + 60 ? opt.blueI : 1.0) : 0.8)) : inten(i);
-        if (opt.cropB) I2 *= 0.25 + 0.75 * smooth((cutY - y) / (0.12 * bbH));
-        var X = (jx2 - cxm) * sc, Yv = opt.cy - (jy2 - cym) * sc, Z, nx = 0, ny = 0, nz = 1;
-        if (opt.flat) {
-          // estrusione: faccia anteriore, posteriore e pareti sui bordi
-          var side = R();
-          if (ed2 && side < 0.45) { Z = (R() - 0.5) * depth; var ddx = D[i + 1] - D[i - 1], ddy = D[i + w] - D[i - w], dl = Math.sqrt(ddx * ddx + ddy * ddy) || 1; nx = -ddx / dl; ny = ddy / dl; nz = 0; I2 = 1; }
-          else if (side < 0.8) Z = depth * 0.5;
-          else { Z = -depth * 0.5; nz = -1; I2 *= 0.55; }
-        } else {
-          var bul = Math.sqrt(D[i] / maxD);
-          Z = depth * bul + (l2 - 0.5) * 0.025;
-          var ddx2 = Math.sqrt(D[i + 1] / maxD) - Math.sqrt(D[i - 1] / maxD), ddy2 = Math.sqrt(D[i + w] / maxD) - Math.sqrt(D[i - w] / maxD);
-          nx = -ddx2 * depth / sc * 0.5; ny = ddy2 * depth / sc * 0.5; var nl2 = Math.sqrt(nx * nx + ny * ny + 1); nx /= nl2; ny /= nl2; nz = 1 / nl2;
-        }
-        F.p(X, Yv, Z, nx, ny, nz, I2);
-      }
-      return F.d;
-    }
-    // ordine "a bande": per y, poi per x dentro ogni banda (morph coerente)
-    function bandOrder(xs, ys, n) {
-      var idx = new Array(n), i;
-      for (i = 0; i < n; i++) idx[i] = i;
-      idx.sort(function (a, b) { return ys[a] - ys[b]; });
-      var bands = Math.max(1, Math.round(Math.sqrt(n) * 0.45)), bs = Math.ceil(n / bands);
-      for (var s = 0; s < n; s += bs) {
-        var seg = idx.slice(s, Math.min(n, s + bs));
-        seg.sort(function (a, b) { return xs[a] - xs[b]; });
-        for (i = 0; i < seg.length; i++) idx[s + i] = seg[i];
-      }
-      return idx;
-    }
-    // allinea i punti della forma all'ordine delle particelle del corpo
-    function alignForm(pts, bodyOrd, count) {
-      var m = pts.length / 4, i, xs = new Float32Array(count), ys = new Float32Array(count), src = new Int32Array(count);
-      var R = rng(97);
-      for (i = 0; i < count; i++) { var j = i < m ? i : Math.floor(R() * m); src[i] = j; xs[i] = pts[j * 4]; ys[i] = pts[j * 4 + 1]; }
-      var fo = bandOrder(xs, ys, count), out = new Float32Array(count * 4);
-      for (i = 0; i < count; i++) {
-        var b = bodyOrd[i], j2 = src[fo[i]];
-        out[b * 4] = pts[j2 * 4]; out[b * 4 + 1] = pts[j2 * 4 + 1]; out[b * 4 + 2] = pts[j2 * 4 + 2]; out[b * 4 + 3] = pts[j2 * 4 + 3];
-      }
-      return out;
-    }
-
-    return { PI: PI, D2R: D2R, clamp: clamp, mix: mix, smooth: smooth, add: add, sub: sub, mul: mul, dot: dot, cross: cross, len: len, norm: norm, lerp3: lerp3,
-      mv: mv, mm: mm, mT: mT, Rx: Rx, Ry: Ry, Rz: Rz, I3: I3, rotFrom: rotFrom, rng: rng, J: J, dA: dA, LT: LT, LS: LS, LUA: LUA, LFA: LFA, LGRIP: LGRIP,
-      NB: NB, REST_O: REST_O, STRIDE: STRIDE, PLATE: PLATE, generateBody: generateBody, makeBarbell: makeBarbell, makeBench: makeBench,
-      makeGrid: makeGrid, barbellForm: barbellForm, terrainForm: terrainForm, ringForm: ringForm, imageForm: imageForm, bandOrder: bandOrder, alignForm: alignForm,
-      B: { PEL: B_PEL, SPI: B_SPI, CHE: B_CHE, NEC: B_NEC, HEA: B_HEA, UAL: B_UAL, FAL: B_FAL, HL: B_HL, UAR: B_UAR, FAR: B_FAR, HR: B_HR, THL: B_THL, SHL: B_SHL, FTL: B_FTL, THR: B_THR, SHR: B_SHR, FTR: B_FTR, BAR: B_BAR, PROP: B_PROP } };
-  }
-
-  var C = HOLO_CORE();
-  var PI = C.PI, D2R = C.D2R, clamp = C.clamp, mix = C.mix, smooth = C.smooth, add = C.add, sub = C.sub, mul = C.mul, dot = C.dot, cross = C.cross,
-      len = C.len, norm = C.norm, lerp3 = C.lerp3, mv = C.mv, mm = C.mm, mT = C.mT, Rx = C.Rx, Ry = C.Ry, Rz = C.Rz, I3 = C.I3, rotFrom = C.rotFrom,
-      J = C.J, dA = C.dA, LT = C.LT, LS = C.LS, LUA = C.LUA, LFA = C.LFA, LGRIP = C.LGRIP, NB = C.NB, REST_O = C.REST_O, STRIDE = C.STRIDE, PLATE = C.PLATE;
-  var B_PEL = C.B.PEL, B_SPI = C.B.SPI, B_CHE = C.B.CHE, B_NEC = C.B.NEC, B_HEA = C.B.HEA, B_UAL = C.B.UAL, B_UAR = C.B.UAR, B_FAL = C.B.FAL, B_FAR = C.B.FAR,
-      B_HL = C.B.HL, B_HR = C.B.HR, B_THL = C.B.THL, B_THR = C.B.THR, B_SHL = C.B.SHL, B_SHR = C.B.SHR, B_FTL = C.B.FTL, B_FTR = C.B.FTR, B_BAR = C.B.BAR, B_PROP = C.B.PROP;
-
-  /* ------------------------------------------------------------------
-     CINEMATICA
-     ------------------------------------------------------------------ */
-  function ik2(A, C, L1, L2, pole) {
-    var AC = sub(C, A), d = len(AC), dir = d > 1e-6 ? mul(AC, 1 / d) : [0, -1, 0];
-    d = clamp(d, Math.abs(L1 - L2) + 1e-4, L1 + L2 - 1e-4);
-    var a = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
-    var pp = sub(pole, mul(dir, dot(pole, dir)));
-    pp = len(pp) > 1e-6 ? norm(pp) : norm(cross(dir, [1, 0, 0]));
-    return { B: add(add(A, mul(dir, a)), mul(pp, h)), C: add(A, mul(dir, d)), pp: pp };
-  }
-  function Pose() {
-    this.R = []; this.O = [];
-    for (var i = 0; i < NB; i++) { this.R.push(I3); this.O.push(REST_O[i]); }
-    this.j = {}; this.bar = [0, 1.4, 0];
-  }
-  function torsoFK(P, hipC, Rp, Rs, Rc, Rn, Rh) {
-    P.R[B_PEL] = Rp; P.O[B_PEL] = add(hipC, mv(Rp, sub(J.pelvis, J.hipC)));
-    P.R[B_SPI] = Rs; P.O[B_SPI] = add(P.O[B_PEL], mv(Rp, sub(J.spine, J.pelvis)));
-    P.R[B_CHE] = Rc; P.O[B_CHE] = add(P.O[B_SPI], mv(Rs, sub(J.chest, J.spine)));
-    P.R[B_NEC] = Rn; P.O[B_NEC] = add(P.O[B_CHE], mv(Rc, sub(J.neck, J.chest)));
-    P.R[B_HEA] = Rh; P.O[B_HEA] = add(P.O[B_NEC], mv(Rn, sub(J.head, J.neck)));
-    var j = P.j;
-    j.hipC = hipC; j.pelvis = P.O[B_PEL];
-    j.hipL = add(P.O[B_PEL], mv(Rp, sub(J.hipL, J.pelvis)));
-    j.hipR = add(P.O[B_PEL], mv(Rp, sub(J.hipR, J.pelvis)));
-    j.shL = add(P.O[B_CHE], mv(Rc, sub(J.shL, J.chest)));
-    j.shR = add(P.O[B_CHE], mv(Rc, sub(J.shR, J.chest)));
-    j.chest = add(P.O[B_CHE], mv(Rc, [0, 0.12, 0.0]));
-    j.neck = P.O[B_NEC]; j.headC = add(P.O[B_HEA], mv(Rh, [0, 0.08, 0.01]));
-    j.headTop = add(P.O[B_HEA], mv(Rh, [0, 0.2, 0]));
-  }
-  function leg(P, s, hip, ankle, toeOut, poleUp) {
-    var L = s > 0, fwd = [Math.sin(s * toeOut), 0, Math.cos(s * toeOut)];
-    var pole = poleUp ? norm(add(mul(fwd, 0.4), [0, 1, 0])) : fwd;
-    var r = ik2(hip, ankle, LT, LS, pole), knee = r.B, ank = r.C;
-    var bth = L ? B_THL : B_THR, rh = L ? J.hipL : J.hipR, rk = L ? J.kneeL : J.kneeR, ra = L ? J.ankleL : J.ankleR;
-    P.R[bth] = rotFrom(sub(rk, rh), [0, 0, 1], sub(knee, hip), r.pp); P.O[bth] = hip;
-    P.R[bth + 1] = rotFrom(sub(ra, rk), [0, 0, 1], sub(ank, knee), r.pp); P.O[bth + 1] = knee;
-    P.R[bth + 2] = Ry(s * toeOut); P.O[bth + 2] = ank;
-    var k = L ? 'L' : 'R';
-    P.j['knee' + k] = knee; P.j['ankle' + k] = ank;
-    P.j['toe' + k] = add(ank, mv(P.R[bth + 2], [s * 0.012, -0.07, 0.18]));
-    P.j['heel' + k] = add(ank, mv(P.R[bth + 2], [0, -0.075, -0.07]));
-  }
-  function arm(P, s, sh, grip, pole) {
-    var L = s > 0, r = ik2(sh, grip, LUA, LGRIP, pole), el = r.B, gp = r.C;
-    var wr = add(el, mul(norm(sub(gp, el)), LFA));
-    var bua = L ? B_UAL : B_UAR, rs = L ? J.shL : J.shR, re = L ? J.elL : J.elR, rw = L ? J.wrL : J.wrR;
-    P.R[bua] = rotFrom(sub(re, rs), [0, 0, -1], sub(el, sh), r.pp); P.O[bua] = sh;
-    P.R[bua + 1] = rotFrom(sub(rw, re), [0, 0, -1], sub(gp, el), r.pp); P.O[bua + 1] = el;
-    P.R[bua + 2] = P.R[bua + 1]; P.O[bua + 2] = wr;
-    var k = L ? 'L' : 'R';
-    P.j['el' + k] = el; P.j['wr' + k] = wr; P.j['grip' + k] = gp;
-  }
-  function hipFrom2D(phiS, phiT, ank) {
-    return [0, ank[1] + LS * Math.cos(phiS) + LT * Math.cos(phiT), ank[2] + LS * Math.sin(phiS) - LT * Math.sin(phiT)];
-  }
-  var BAR_BACK = [0, 1.462, -0.13];
-
-  // d ∈ [0,1] profondità; g ∈ [0,1] presa del bilanciere
-  function poseSquat(P, d, g, t) {
-    var s = smooth(d);
-    var phiS = (mix(mix(2, 5, g), 33, s)) * D2R, phiT = mix(mix(0.5, 2, g), 98, s) * D2R;
-    var th = mix(mix(1.5, 10, g), 38, Math.pow(s, 0.9)) * D2R;
-    var sway = Math.sin(t * 1.3) * 0.006 * (1 - s);
-    var ankY = 0.088, ankL = [0.165, ankY, -0.012], ankR = [-0.165, ankY, -0.012];
-    var hip = hipFrom2D(phiS, phiT, ankL);
-    hip[2] += sway;
-    var breath = Math.sin(t * 1.6) * 0.012 * (1 - s);
-    torsoFK(P, hip, Rx(th * 0.88), Rx(th * 0.95), Rx(th + breath), Rx(th * 0.55), Rx(th * 0.4 - breath));
-    var toe = 22 * D2R;
-    leg(P, 1, P.j.hipL, ankL, toe); leg(P, -1, P.j.hipR, ankR, toe);
-    var Rc = P.R[B_CHE];
-    var bar = add(P.O[B_CHE], mv(Rc, sub(BAR_BACK, J.chest)));
-    P.bar = bar; P.R[B_BAR] = I3; P.O[B_BAR] = bar;
-    [1, -1].forEach(function (sd) {
-      var sh = P.j[sd > 0 ? 'shL' : 'shR'];
-      var relaxed = add(sh, mv(Rc, [sd * 0.07, -0.6, 0.05])), held = add(bar, [sd * 0.42, -0.004, 0.004]);
-      var pR = mv(Rc, [sd * 0.15, -0.1, -1]), pH = mv(Rc, [sd * 0.3, -1, -0.55]);
-      arm(P, sd, sh, lerp3(relaxed, held, smooth(g)), norm(lerp3(pR, pH, smooth(g))));
-    });
-  }
-  function poseDeadlift(P, d, t) {
-    var sk = Math.pow(clamp(d, 0, 1), 1.5), sh = Math.pow(clamp(d, 0, 1), 0.85);
-    var phiS = mix(2, 18, sk) * D2R, phiT = mix(1, 78, sh) * D2R;
-    var ankL = [0.125, 0.088, -0.012], ankR = [-0.125, 0.088, -0.012];
-    var hip = hipFrom2D(phiS, phiT, ankL);
-    var target = mix(0.83, 0.226, d), barZ = mix(0.11, 0.09, d);
-    var lo = -0.1, hi = 1.45, th = 0, Lr = LUA + LGRIP - 0.006;
-    function barY(a) {
-      torsoFK(P, hip, Rx(a * 0.92), Rx(a * 0.97), Rx(a), Rx(a * 0.55), Rx(a * 0.42));
-      var S = P.j.shL, dx = 0.245 - S[0], dz = barZ - S[2];
-      return S[1] - Math.sqrt(Math.max(0, Lr * Lr - dx * dx - dz * dz));
-    }
-    for (var i = 0; i < 22; i++) { th = (lo + hi) / 2; if (barY(th) > target) lo = th; else hi = th; }
-    var y = barY(th);
-    var toe = 10 * D2R;
-    leg(P, 1, P.j.hipL, ankL, toe); leg(P, -1, P.j.hipR, ankR, toe);
-    var bar = [0, y, barZ], Rc = P.R[B_CHE];
-    P.bar = bar; P.R[B_BAR] = I3; P.O[B_BAR] = bar;
-    [1, -1].forEach(function (sd) {
-      arm(P, sd, P.j[sd > 0 ? 'shL' : 'shR'], add(bar, [sd * 0.245, 0, 0]), norm(mv(Rc, [sd * 0.25, 0.05, -1])));
-    });
-  }
-  function posePress(P, d, t) {
-    var e = smooth(d);
-    var th = (-2.5 - 3 * Math.sin(PI * e)) * D2R;
-    var ankL = [0.135, 0.088, -0.012], ankR = [-0.135, 0.088, -0.012];
-    var hip = hipFrom2D(2 * D2R, 0.8 * D2R, ankL);
-    var bump = Math.sin(PI * clamp((e - 0.06) / 0.6, 0, 1));
-    var hx = -16 * D2R * bump;
-    torsoFK(P, hip, Rx(th * 0.6), Rx(th * 0.85), Rx(th), Rx(th + hx * 0.5), Rx(th + hx));
-    var toe = 10 * D2R;
-    leg(P, 1, P.j.hipL, ankL, toe); leg(P, -1, P.j.hipR, ankR, toe);
-    var y = mix(1.47, 2.055, e), z = 0.112 + 0.04 * Math.sin(PI * Math.min(1, e * 1.6)) - 0.088 * smooth((e - 0.45) / 0.55);
-    var bar = [0, y, z];
-    P.bar = bar; P.R[B_BAR] = I3; P.O[B_BAR] = bar;
-    [1, -1].forEach(function (sd) {
-      var pole = norm(lerp3([sd * 0.3, -0.55, 1], [sd * 1, -0.2, 0.12], smooth(e * 1.2)));
-      arm(P, sd, P.j[sd > 0 ? 'shL' : 'shR'], add(bar, [sd * 0.255, 0, 0]), pole);
-    });
-  }
-  function poseBench(P, d, t) {
-    var e = smooth(d), R = Rx(-PI / 2);
-    var hip = [0, 0.445 + 0.142, 0.26];
-    torsoFK(P, hip, R, R, mm(R, Rx(-0.03)), mm(R, Rx(-0.12)), mm(R, Rx(-0.2)));
-    var toe = 24 * D2R;
-    leg(P, 1, P.j.hipL, [0.27, 0.088, 0.72], toe, true); leg(P, -1, P.j.hipR, [-0.27, 0.088, 0.72], toe, true);
-    var bar = [0, mix(1.16, 0.725, e), mix(-0.245, -0.125, e)];
-    P.bar = bar; P.R[B_BAR] = I3; P.O[B_BAR] = bar;
-    [1, -1].forEach(function (sd) {
-      arm(P, sd, P.j[sd > 0 ? 'shL' : 'shR'], add(bar, [sd * 0.4, 0, 0]), norm([sd * 1, -0.55, 0.25]));
-    });
-  }
-  // rematore con bilanciere: busto inclinato fisso, il bilanciere sale dalle braccia tese al basso torace
-  function poseRow(P, d, t) {
-    var e = smooth(d);
-    var ankL = [0.14, 0.088, -0.012], ankR = [-0.14, 0.088, -0.012];
-    var hip = hipFrom2D(13 * D2R, 66 * D2R, ankL);
-    var th = (57 - 3 * e + Math.sin(t * 1.4) * 0.6) * D2R;
-    torsoFK(P, hip, Rx(th * 0.93), Rx(th * 0.98), Rx(th), Rx(th * 0.62), Rx(th * 0.45));
-    var toe = 12 * D2R;
-    leg(P, 1, P.j.hipL, ankL, toe); leg(P, -1, P.j.hipR, ankR, toe);
-    var Rc = P.R[B_CHE], S = P.j.shL, Lr = LUA + LGRIP - 0.012, dx = 0.265 - S[0];
-    var hang = [0, S[1] - Math.sqrt(Math.max(0, Lr * Lr - dx * dx - 0.0004)), S[2] + 0.02];
-    var top = add(P.O[B_CHE], mv(Rc, sub([0, 1.16, 0.205], J.chest)));
-    var bar = lerp3(hang, top, e);
-    bar[2] += 0.035 * Math.sin(PI * e);
-    P.bar = bar; P.R[B_BAR] = I3; P.O[B_BAR] = bar;
-    [1, -1].forEach(function (sd) {
-      arm(P, sd, P.j[sd > 0 ? 'shL' : 'shR'], add(bar, [sd * 0.265, 0, 0]), norm(mv(Rc, [sd * 0.38, 0.25, -1])));
-    });
-  }
-  // curl con bilanciere: gomiti fermi ai fianchi, avambracci che ruotano
-  function poseCurl(P, d, t) {
-    var e = smooth(d);
-    var ankL = [0.13, 0.088, -0.012], ankR = [-0.13, 0.088, -0.012];
-    var hip = hipFrom2D(1.5 * D2R, 0.6 * D2R, ankL);
-    var th = (-1 - 3.5 * e) * D2R, br = Math.sin(t * 1.5) * 0.008;
-    torsoFK(P, hip, Rx(th * 0.5), Rx(th * 0.8), Rx(th + br), Rx(th * 0.4 + 0.02), Rx(-br));
-    var toe = 12 * D2R;
-    leg(P, 1, P.j.hipL, ankL, toe); leg(P, -1, P.j.hipR, ankR, toe);
-    var Rc = P.R[B_CHE], S = P.j.shL;
-    var a = mix(13, 146, e) * D2R;
-    var elY = S[1] - LUA * 0.995, elZ = S[2] + 0.035 + 0.045 * e;
-    var bar = [0, elY - Math.cos(a) * LGRIP, elZ + Math.sin(a) * LGRIP];
-    P.bar = bar; P.R[B_BAR] = I3; P.O[B_BAR] = bar;
-    [1, -1].forEach(function (sd) {
-      arm(P, sd, P.j[sd > 0 ? 'shL' : 'shR'], add(bar, [sd * 0.2, 0, 0]), norm(mv(Rc, [sd * 0.12, -0.25, -1])));
-    });
-  }
-  function poseStand(P, f, t) {
-    var e = smooth(f);
-    var ankL = [0.13, 0.088, -0.012], ankR = [-0.13, 0.088, -0.012];
-    var hip = hipFrom2D(1.5 * D2R, 0.6 * D2R, ankL);
-    var br = Math.sin(t * 1.5) * 0.01;
-    torsoFK(P, hip, Rx(0.01), Rx(-0.01 - e * 0.03), Rx(-0.03 - e * 0.05 + br), Rx(0.02), Rx(0.0 - br));
-    var toe = 12 * D2R;
-    leg(P, 1, P.j.hipL, ankL, toe); leg(P, -1, P.j.hipR, ankR, toe);
-    var Rc = P.R[B_CHE];
-    [1, -1].forEach(function (sd) {
-      var sh = P.j[sd > 0 ? 'shL' : 'shR'];
-      var relaxed = add(sh, mv(Rc, [sd * 0.1, -0.595, 0.035])), flex = [sd * 0.46, 1.79, 0.05];
-      var pole = norm(lerp3(mv(Rc, [sd * 0.25, 0, -1]), [sd * 1, -1.1, -0.15], e));
-      arm(P, sd, sh, lerp3(relaxed, flex, e), pole);
-    });
-    P.bar = [0, -5, 0]; P.O[B_BAR] = P.bar; P.R[B_BAR] = I3;
-  }
-
-  // attivazione per esercizio · QUAD HAM GLU CALF ABS LOW BACK PEC DELT BIC TRI FORE
-  var ACT = {
-    squat:    [1.0, 0.45, 0.9, 0.3, 0.5, 0.6, 0.3, 0.0, 0.1, 0.0, 0.0, 0.1],
-    deadlift: [0.55, 0.95, 1.0, 0.25, 0.5, 0.95, 0.75, 0.0, 0.1, 0.1, 0.0, 0.8],
-    bench:    [0.1, 0.0, 0.15, 0.0, 0.15, 0.1, 0.25, 1.0, 0.7, 0.1, 0.9, 0.3],
-    press:    [0.15, 0.05, 0.35, 0.1, 0.6, 0.4, 0.55, 0.35, 1.0, 0.1, 0.85, 0.35],
-    row:      [0.2, 0.5, 0.45, 0.1, 0.4, 0.75, 1.0, 0.1, 0.55, 0.7, 0.1, 0.65],
-    curl:     [0.0, 0.0, 0.05, 0.0, 0.25, 0.1, 0.1, 0.0, 0.2, 1.0, 0.0, 0.8],
-    stand:    [0.35, 0.2, 0.25, 0.25, 0.55, 0.2, 0.5, 0.55, 0.7, 0.9, 0.6, 0.35]
-  };
-  var FIT = { squat: { s: 1, dy: 0, dx: 0 }, deadlift: { s: 1, dy: 0, dx: 0 }, press: { s: 0.86, dy: 0, dx: 0 }, bench: { s: 0.94, dy: -0.07, dx: 0 }, stand: { s: 1, dy: 0, dx: 0 }, row: { s: 1, dy: 0, dx: 0 }, curl: { s: 1, dy: 0, dx: 0 } };
-
-  /* ------------------------------------------------------------------
-     MATRICI 4x4 (column-major) PER WEBGL
-     ------------------------------------------------------------------ */
-  function m4persp(fovy, asp, n, f) {
-    var t = 1 / Math.tan(fovy / 2), o = new Float32Array(16);
-    o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o;
-  }
-  function m4look(e, c, u) {
-    var z = norm(sub(e, c)), x = norm(cross(u, z)), y = cross(z, x), o = new Float32Array(16);
-    o[0] = x[0]; o[4] = x[1]; o[8] = x[2]; o[1] = y[0]; o[5] = y[1]; o[9] = y[2]; o[2] = z[0]; o[6] = z[1]; o[10] = z[2];
-    o[12] = -dot(x, e); o[13] = -dot(y, e); o[14] = -dot(z, e); o[15] = 1; return o;
-  }
-  function m4mul(a, b) {
-    var o = new Float32Array(16);
-    for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
-      o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
-    }
-    return o;
-  }
-  function m4from(R, t) {
-    return [R[0], R[3], R[6], 0, R[1], R[4], R[7], 0, R[2], R[5], R[8], 0, t[0], t[1], t[2], 1];
-  }
-
-  /* ------------------------------------------------------------------
-     SHADER
-     ------------------------------------------------------------------ */
-  var VS = [
-    'precision highp float;',
-    'attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aMor; attribute vec3 aSkin; attribute vec4 aRnd;',
-    'attribute vec4 aFA; attribute vec4 aFB;',  // forme: posizione + normale/intensità compresse
-    'uniform mat4 uBones[19]; uniform mat4 uModel; uniform mat4 uVP; uniform vec4 uScreen; uniform vec3 uCam;',
-    'uniform float uTime, uPx, uMorph, uAsm, uScan, uGlitch, uGlow, uAlpha, uDim, uVel, uHeat;',
-    'uniform vec4 uGroupA;',               // corpo, bilanciere, panca, pavimento
-    'uniform vec4 uAct0, uAct1, uAct2;',   // attivazione dei 12 gruppi muscolari
-    'uniform vec4 uPtr;',                  // xy NDC, z intensità, w raggio
-    'uniform vec4 uForm;',                 // x progresso, y sorgente, z destinazione (0 forma, 1 atleta, 2 galassia), w flusso
-    'uniform vec4 uFormK;',                // x rotazione galassia, y aspetto W/H, z forme attive, w scansione sulle forme
-    'uniform mat3 uRotA, uRotB;',
-    'uniform vec4 uFlowK;',                // x spirale (rad), y vento, z onda lungo X, w turbolenza
-    'varying vec3 vCol; varying float vA;',
-    'const vec3 PIV = vec3(0.0, 0.93, 0.0);',
-    'vec3 decN(float v, out float I) {',
-    '  float a = floor(v / 65536.0); float r = v - a * 65536.0;',
-    '  float b = floor(r / 256.0); I = (r - b * 256.0) / 255.0;',
-    '  float th = a / 255.0 * 3.14159265, ph = b / 255.0 * 6.2831853 - 3.14159265;',
-    '  return vec3(sin(th) * cos(ph), sin(th) * sin(ph), cos(th));',
-    '}',
-    // galassia procedurale: nasce dai numeri casuali di ogni particella
-    'vec3 galaxy(out float gb) {',
-    '  float h = fract(sin(dot(aRnd.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);',
-    '  float h2 = fract(h * 7.13 + aRnd.x * 3.7);',
-    '  if (h < 0.17) {',
-    '    float rr = pow(aRnd.x, 1.8) * 0.3;',
-    '    float th = aRnd.y * 6.2831853 - uTime * uFormK.x * 1.6, ph = acos(aRnd.z * 2.0 - 1.0);',
-    '    gb = 1.9 - rr * 4.0;',
-    '    return vec3(sin(ph) * cos(th), cos(ph) * 0.42, sin(ph) * sin(th)) * rr;',
-    '  }',
-    '  float u = aRnd.x, r = 0.1 + pow(u, 1.25) * 1.32;',
-    '  float arm = floor(aRnd.y * 3.0);',
-    '  float sc = (h2 - 0.5) * (1.05 - 0.55 * u) * (h2 > 0.93 || h2 < 0.07 ? 2.6 : 1.0);',
-    '  float th = arm * 2.0943951 + r * 3.3 + sc - uTime * uFormK.x / (0.3 + r);',
-    '  gb = (0.5 + 1.0 * (1.0 - min(abs(sc) * 1.7, 1.0)) * (1.0 - u * 0.55)) * (0.75 + 0.5 * fract(h * 31.0));',
-    '  return vec3(cos(th) * r, (aRnd.z - 0.5) * 0.1 * (1.25 - u), sin(th) * r);',
-    '}',
-    'void main(){',
-    '  float grp = aRnd.w;',
-    '  bool isGrid = grp > 2.5;',
-    '  vec3 rp = aPos + aMor * uMorph;',
-    '  mat4 m = uBones[int(aSkin.x + 0.5)] * (1.0 - aSkin.z) + uBones[int(aSkin.y + 0.5)] * aSkin.z;',
-    '  vec4 wp; vec3 n;',
-    '  if (isGrid) { wp = uModel * vec4(aPos, 1.0); n = vec3(0.0, 1.0, 0.0); }',
-    '  else { wp = uModel * (m * vec4(rp, 1.0)); n = normalize(mat3(uModel) * (mat3(m) * aNrm)); }',
-    '  float ga = grp < 0.5 ? uGroupA.x : (grp < 1.5 ? uGroupA.y : (grp < 2.5 ? uGroupA.z : uGroupA.w));',
-    '  float hgt = grp < 0.5 ? clamp(aPos.y / 1.85, 0.0, 1.0) : clamp(wp.y / 2.1, 0.0, 1.0);',
-    '  float th = hgt * 0.7 + aRnd.x * 0.3;',
-    '  float e = isGrid ? 1.0 : clamp((uAsm * 1.3 - th) / 0.3, 0.0, 1.0);',
-    '  float front = e * (1.0 - e) * 4.0;',
-    '  vec3 scat = vec3(aRnd.y - 0.5, aRnd.z - 0.5, fract(aRnd.x * 7.31) - 0.5);',
-    '  wp.xyz += scat * (1.0 - e) * (1.0 - e) * 1.1 + vec3(0.0, (1.0 - e) * 0.25, 0.0);',
-    // le particelle del corpo possono diventare altre forme (o la galassia)
-    '  float ath = 1.0, gal = 0.0, fI = 1.0, gB = 1.0, fl = 0.0;',
-    '  if (grp < 0.5 && uFormK.z > 0.5) {',
-    '    float IA, IB, gbv;',
-    '    vec3 nA = uRotA * decN(aFA.w, IA), nB = uRotB * decN(aFB.w, IB);',
-    '    vec3 pA = PIV + uRotA * (aFA.xyz - PIV), pB = PIV + uRotB * (aFB.xyz - PIV);',
-    '    vec3 gp = galaxy(gbv);',
-    '    float sG = step(1.5, uForm.y), dG = step(1.5, uForm.z);',
-    '    float sAt = step(0.5, uForm.y) * (1.0 - sG), dAt = step(0.5, uForm.z) * (1.0 - dG);',
-    '    vec3 ps = mix(mix(pA, wp.xyz, sAt), PIV + uRotA * gp, sG);',
-    '    vec3 ns = mix(mix(nA, n, sAt), uRotA * vec3(0.0, 1.0, 0.0), sG);',
-    '    vec3 pd = mix(mix(pB, wp.xyz, dAt), PIV + uRotB * gp, dG);',
-    '    vec3 nd = mix(mix(nB, n, dAt), uRotB * vec3(0.0, 1.0, 0.0), dG);',
-    // onda: la trasformazione attraversa la forma da sinistra a destra
-    '    float swp = clamp((pd.x - PIV.x) * 0.36 + 0.5, 0.0, 1.0);',
-    '    float dl = uFlowK.z * swp + 0.3 * aRnd.x;',
-    '    float t = clamp(uForm.x * (1.0 + uFlowK.z + 0.3) - dl, 0.0, 1.0);',
-    '    float k = t * t * (3.0 - 2.0 * t);',
-    '    fl = sin(3.14159265 * t);',
-    '    vec3 mp = mix(ps, pd, k) - PIV;',
-    // spirale attorno all'asse verticale + corrente coerente + turbolenza morbida
-    '    float sa = uFlowK.x * fl * (0.6 + 0.4 * aRnd.y);',
-    '    mp = vec3(mp.x * cos(sa) - mp.z * sin(sa), mp.y, mp.x * sin(sa) + mp.z * cos(sa)) + PIV;',
-    '    vec3 sw = vec3(sin(mp.y * 2.2 + uTime * 0.8 + aRnd.y * 2.5), cos(mp.x * 2.0 - uTime * 0.6 + aRnd.z * 2.5), sin(mp.x * 1.6 + mp.y * 1.3 + uTime * 0.5 + aRnd.x * 2.0));',
-    '    vec3 ow = mp - PIV; ow = ow / (length(ow) + 0.2);',
-    '    wp.xyz = mp + (sw * uFlowK.w + ow * 0.28 + vec3(0.0, 0.2, 0.45) * uFlowK.y) * fl * uForm.w;',
-    '    n = normalize(mix(ns, nd, k) + vec3(0.0, 1e-4, 0.0));',
-    '    ath = mix(sAt, dAt, k); gal = mix(sG, dG, k);',
-    '    fI = mix(mix(IA, 1.0, sAt + sG), mix(IB, 1.0, dAt + dG), k);',
-    '    gB = gbv;',
-    '  }',
-    '  float fw = clamp(1.0 - ath - gal, 0.0, 1.0);',
-    '  wp.y -= uVel * (0.02 + aRnd.z * aRnd.z * 0.2);',
-    '  float gb = step(0.62, fract(sin(floor(wp.y * 16.0) * 12.9898 + floor(uTime * 9.0)) * 43758.5453));',
-    '  wp.x += gb * uGlitch * 0.035 * (fract(wp.y * 31.0) - 0.5) * 2.0;',
-    // mappa di attivazione: il muscolo che lavora si accende e "scorre" lungo le fibre
-    '  float mid = -grp;',
-    '  vec4 h0 = 1.0 - step(0.5, abs(vec4(mid) - vec4(1.0, 2.0, 3.0, 4.0)));',
-    '  vec4 h1 = 1.0 - step(0.5, abs(vec4(mid) - vec4(5.0, 6.0, 7.0, 8.0)));',
-    '  vec4 h2 = 1.0 - step(0.5, abs(vec4(mid) - vec4(9.0, 10.0, 11.0, 12.0)));',
-    '  float act = (dot(h0, uAct0) + dot(h1, uAct1) + dot(h2, uAct2)) * ath;',
-    '  float fib = 0.5 + 0.5 * sin(aPos.y * 58.0 + aPos.x * 21.0 + aPos.z * 15.0 - uTime * 6.0);',
-    '  float av = act * (0.45 + 0.95 * fib * fib);',
-    '  float rest = grp < 0.5 ? 1.0 - 0.32 * uHeat * ath * (1.0 - clamp(act * 1.8, 0.0, 1.0)) : 1.0;',
-    '  vec3 v = normalize(uCam - wp.xyz);',
-    '  float ndv = dot(n, v);',
-    '  float fr = pow(1.0 - abs(ndv), 2.0);',
-    '  float lam = max(dot(n, normalize(vec3(-0.45, 0.75, 0.5))), 0.0);',
-    '  float rim = max(dot(n, normalize(vec3(0.75, 0.25, -0.6))), 0.0);',
-    '  float fb = ndv > 0.0 ? 1.0 : mix(0.11, 0.4, fw);',
-    '  float q = fract(aPos.y * 31.0);',
-    '  float ring = grp < 0.5 ? (1.0 - smoothstep(0.0, 0.045, min(q, 1.0 - q))) * ath : 0.0;',
-    '  float q2 = fract(wp.y * 34.0 - uTime * 0.35);',
-    '  ring += (1.0 - smoothstep(0.0, 0.07, min(q2, 1.0 - q2))) * fw * uFormK.w;',
-    '  float hi = grp > 0.5 && aRnd.z > 0.995 ? 1.0 : 0.0;',
-    '  float sc = exp(-pow((wp.y - uScan) * 16.0, 2.0));',
-    '  float tw = 0.8 + 0.2 * sin(uTime * (1.2 + aRnd.y * 2.6) + aRnd.z * 6.283);',
-    '  float b = (0.13 + 0.5 * lam + 0.95 * fr + 0.22 * rim) * fb * tw + ring * 0.75 * fb + sc * 0.45 + front * 1.4 + hi * 0.5;',
-    '  b = b * rest + av * (0.95 + 0.55 * fb);',
-    // forme: l'intensità del punto (ritratti, bordi, scanalature) guida la luce
-    '  b = mix(b, b * 0.32 + pow(fI, 1.3) * 1.35 + 0.03, fw);',
-    '  b = mix(b, gB * tw, gal);',
-    '  b += fl * 0.45;',
-    '  vec3 c1 = vec3(0.24, 0.27, 0.34);',
-    '  vec3 c2 = vec3(0.6, 0.64, 0.73);',
-    '  vec3 c3 = vec3(1.0, 1.0, 1.0);',
-    '  vec3 c4 = vec3(0.04, 0.36, 1.0);',
-    '  vec3 col = mix(c1, c2, clamp(lam * 0.7 + fr * 0.9, 0.0, 1.0));',
-    '  col = mix(col, c3, clamp(fr * fr * 0.55 + sc * 0.7 + front * 0.6 + hi * 0.5, 0.0, 1.0));',
-    '  col = mix(col, c4, clamp(av * 1.15, 0.0, 0.9));',
-    '  col = mix(col, mix(c2, c3, fI * fI), fw * 0.6);',
-    '  vec3 gcol = mix(c1, mix(c2, c3, clamp(gB - 1.0, 0.0, 1.0)), clamp(gB * 0.8, 0.0, 1.0));',
-    '  gcol = mix(gcol, c4, 0.5 * (1.0 - clamp(gB - 0.45, 0.0, 1.0)));',
-    '  col = mix(col, gcol, gal);',
-    '  col = mix(col, c3, fl * 0.45);',
-    '  if (isGrid) {',
-    '    float r = length(aPos.xz);',
-    '    float fall = pow(clamp(1.0 - r / 3.35, 0.0, 1.0), 1.6);',
-    '    float pulse = exp(-pow((r - mod(uTime * 0.9, 4.2)) * 5.0, 2.0));',
-    '    b = (0.3 + hi * 0.45 + pulse * 0.9) * fall;',
-    '    col = mix(c1, c3, hi * 0.25 + pulse * 0.6);',
-    '  }',
-    '  b *= uDim;',
-    '  vec4 cp = uVP * wp;',
-    '  cp.xy = cp.xy * uScreen.xy + uScreen.zw * cp.w;',
-    '  vec2 nd2 = cp.xy / cp.w;',
-    // il puntatore "tocca" le particelle: si scostano e si accendono
-    '  vec2 dd = (nd2 - uPtr.xy) * vec2(uFormK.y, 1.0);',
-    '  float l2 = dot(dd, dd);',
-    '  float pf = isGrid ? 0.0 : uPtr.z * exp(-l2 / (uPtr.w * uPtr.w));',
-    '  nd2 += dd * inversesqrt(l2 + 1e-5) * vec2(1.0 / uFormK.y, 1.0) * pf * uPtr.w * (0.3 + aRnd.z * 0.75);',
-    '  b *= 1.0 + pf * 1.1;',
-    '  col = mix(col, c3, pf * 0.45);',
-    '  cp.xy = nd2 * cp.w;',
-    '  gl_Position = cp;',
-    '  float sz = uPx * (0.7 + aRnd.y * 0.65) * (1.0 + sc * 0.6 + front * 0.8 + hi * 0.6 + av * 0.45 + pf * 0.5 + fl * 0.55) * (5.2 / cp.w);',
-    '  vA = ga * uAlpha * e;',
-    '  if (uGlow > 0.5) { sz *= 5.5; vA *= 0.032; col = mix(vec3(0.32, 0.42, 0.78), c4, clamp(av * 0.8, 0.0, 0.8)); b = 1.0 + av * 0.9 + fl * 0.3 + gal * 0.2; }',
-    '  vCol = col * b;',
-    '  gl_PointSize = max(sz, 1.0);',
-    '}'
-  ].join('\n');
-  var FS = [
-    'precision mediump float;',
-    'varying vec3 vCol; varying float vA;',
-    'void main(){',
-    '  vec2 c = gl_PointCoord * 2.0 - 1.0; float r = dot(c, c);',
-    '  if (r > 1.0) discard;',
-    '  float a = (1.0 - r); a *= a * vA;',
-    '  gl_FragColor = vec4(vCol * a, max(max(vCol.r, vCol.g), vCol.b) * a);',
-    '}'
-  ].join('\n');
-
-  /* ------------------------------------------------------------------
-     MOTORE
-     ------------------------------------------------------------------ */
-  function Holo(glCanvas, hudCanvas, opts) {
-    opts = opts || {};
-    this.cv = glCanvas; this.hud = hudCanvas; this.hctx = hudCanvas ? hudCanvas.getContext('2d') : null;
-    var ca = { alpha: !opts.opaque, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, powerPreference: 'high-performance' };
-    var gl = glCanvas.getContext('webgl', ca) || glCanvas.getContext('experimental-webgl', ca);
-    if (!gl) throw new Error('webgl');
-    this.gl = gl;
-    this.mobile = !!opts.mobile;
-    this.N = opts.points || (this.mobile ? 26000 : 52000);
-    this.dprMax = opts.dprMax || (this.mobile ? 1.5 : 1.75);
-    this.pose = new Pose();
-    this.time = 0;
-    this.ex = 'squat'; this.asm = 0; this.asmTarget = 1; this.pendingEx = null;
-    this.trail = [];
-    this.lastBarY = null; this.vel = 0;
-    this._init();
-    this.setPlates([20, 20]);
-    var cam = [0, 1.22, 5.2], tgt = [0, 0.93, 0];
-    this.camPos = cam;
-    var dist = len(sub(cam, tgt));
-    this.VP = m4mul(m4persp(2 * Math.atan(1.0 / dist), 1, 0.5, 30), m4look(cam, tgt, [0, 1, 0]));
-    this.boneBuf = new Float32Array(NB * 16);
-    this.resize();
-  }
-  Holo.prototype._init = function () {
-    var gl = this.gl;
-    function sh(type, src) {
-      var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      return s;
-    }
-    var pr = gl.createProgram();
-    gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(pr);
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
-    this.pr = pr;
-    var self = this;
-    this.loc = {};
-    ['aPos', 'aNrm', 'aMor', 'aSkin', 'aRnd', 'aFA', 'aFB'].forEach(function (a) { self.loc[a] = gl.getAttribLocation(pr, a); });
-    ['uBones', 'uModel', 'uVP', 'uScreen', 'uCam', 'uTime', 'uPx', 'uMorph', 'uAsm', 'uScan', 'uGlitch', 'uGlow', 'uAlpha', 'uGroupA', 'uDim', 'uVel', 'uHeat', 'uAct0', 'uAct1', 'uAct2', 'uPtr', 'uForm', 'uFormK', 'uRotA', 'uRotB', 'uFlowK'].forEach(function (u) {
-      self.loc[u] = gl.getUniformLocation(pr, u === 'uBones' ? 'uBones[0]' : u);
-    });
-    var self2 = this, N = this.N, done = false, i;
-    // numeri casuali per particella condivisi tra corpo provvisorio e corpo vero:
-    // la galassia (che ne dipende) resta identica quando arriva l'anatomia
-    var RS = C.rng(4242), rs = new Float32Array(N * 3);
-    for (i = 0; i < N * 3; i++) rs[i] = RS();
-    var dummy = new Float32Array(N * STRIDE);
-    for (i = 0; i < N; i++) { var o0 = i * STRIDE; dummy[o0 + 4] = 1; dummy[o0 + 12] = rs[i * 3]; dummy[o0 + 13] = rs[i * 3 + 1]; dummy[o0 + 14] = rs[i * 3 + 2]; }
-    this.bodyBuf = this._buf(dummy); this.bodyCount = N; this.ready = false;
-    this.forms = {}; this._pendingForms = {}; this._pendingBuild = []; this._fid = 0; this._fwant = {}; this._freq = {};
-    function onBody(data, count) {
-      if (done) return; done = true;
-      var xs = new Float32Array(count), ys = new Float32Array(count);
-      for (var k = 0; k < count; k++) {
-        var o = k * STRIDE;
-        data[o + 12] = rs[k * 3]; data[o + 13] = rs[k * 3 + 1]; data[o + 14] = rs[k * 3 + 2];
-        xs[k] = data[o]; ys[k] = data[o + 1];
-      }
-      var step = Math.max(1, Math.floor(count / 7000)), pn = Math.floor(count / step);
-      var pk = { n: pn, P: new Float32Array(pn * 3), N: new Float32Array(pn * 3), S: new Float32Array(pn * 3), M: new Int8Array(pn) };
-      for (var q = 0; q < pn; q++) {
-        var oo = q * step * STRIDE, q3 = q * 3;
-        pk.P[q3] = data[oo]; pk.P[q3 + 1] = data[oo + 1]; pk.P[q3 + 2] = data[oo + 2];
-        pk.N[q3] = data[oo + 3]; pk.N[q3 + 1] = data[oo + 4]; pk.N[q3 + 2] = data[oo + 5];
-        pk.S[q3] = data[oo + 9]; pk.S[q3 + 1] = data[oo + 10]; pk.S[q3 + 2] = data[oo + 11];
-        pk.M[q] = Math.round(-data[oo + 15]);
-      }
-      self2.pick = pk;
-      gl.bindBuffer(gl.ARRAY_BUFFER, self2.bodyBuf); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * STRIDE), gl.STATIC_DRAW);
-      self2.bodyCount = count;
-      self2.bodyOrd = Int32Array.from ? Int32Array.from(C.bandOrder(xs, ys, count)) : C.bandOrder(xs, ys, count);
-      self2.ready = true; self2.asm = 0; self2.asmTarget = 1;
-      var pf = self2._pendingForms; self2._pendingForms = {};
-      Object.keys(pf).forEach(function (k) { self2.setForm(k, pf[k]); });
-      var pb = self2._pendingBuild; self2._pendingBuild = [];
-      pb.forEach(function (a) { self2.buildForm(a[0], a[1], a[2], a[3]); });
-      if (self2.onReady) self2.onReady();
-    }
-    function local() { setTimeout(function () { var r = C.generateBody(N, 7); onBody(r.data, r.count); }, 30); }
-    try {
-      var code = 'var HOLO_CORE=' + HOLO_CORE.toString() + ';var C=HOLO_CORE();' +
-        'onmessage=function(e){var r=C.generateBody(e.data.n,e.data.seed);postMessage({data:r.data,count:r.count},[r.data.buffer]);};';
-      var url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
-      var wk = new Worker(url);
-      wk.onmessage = function (e) { onBody(e.data.data, e.data.count); wk.terminate(); URL.revokeObjectURL(url); };
-      wk.onerror = function () { try { wk.terminate(); } catch (x) {} local(); };
-      wk.postMessage({ n: N, seed: 7 });
-    } catch (err) { local(); }
-    var bench = C.makeBench();
-    this.benchBuf = this._buf(bench); this.benchCount = bench.length / STRIDE;
-    var grid = C.makeGrid();
-    this.gridBuf = this._buf(grid); this.gridCount = grid.length / STRIDE;
-    this.barBuf = gl.createBuffer(); this.barCount = 0;
-  };
-  // registra una forma (punti x,y,z,nrm/I) allineandola alle particelle del corpo
-  Holo.prototype.setForm = function (name, pts) {
-    if (!pts || pts.length < 4) return;
-    if (!this.ready) { this._pendingForms[name] = pts; return; }
-    this._setAligned(name, C.alignForm(pts, this.bodyOrd, this.bodyCount));
-  };
-  Holo.prototype._setAligned = function (name, al) {
-    var gl = this.gl, f = this.forms[name] || (this.forms[name] = { buf: gl.createBuffer() });
-    gl.bindBuffer(gl.ARRAY_BUFFER, f.buf); gl.bufferData(gl.ARRAY_BUFFER, al, gl.STATIC_DRAW);
-    f.ready = true; f.v = (f.v || 0) + 1;
-  };
-  // forme calcolate fuori dal thread della pagina (generazione + allineamento in un worker)
-  Holo.prototype.buildForm = function (name, fn, args, cb) {
-    var self = this;
-    if (!this.ready) { this._pendingBuild.push([name, fn, args, cb]); return; }
-    var id = ++this._fid;
-    this._fwant[name] = id;
-    var wk = this._formWorker();
-    if (wk) { this._freq[id] = [name, fn, args, cb]; wk.postMessage({ name: name, id: id, fn: fn, args: args }); return; }
-    setTimeout(function () {
-      if (self._fwant[name] !== id) return;
-      var pts = null;
-      try { pts = C[fn].apply(null, args); } catch (e) { pts = null; }
-      if (pts) { self.setForm(name, pts); if (cb) cb(name); }
-    }, 0);
-  };
-  Holo.prototype._formWorker = function () {
-    if (this._fw !== undefined) return this._fw;
-    var self = this;
-    this._fw = null;
-    if (!global.Worker || !global.Blob || !global.URL) return null;
-    try {
-      var code = 'var HOLO_CORE=' + HOLO_CORE.toString() + ';var C=HOLO_CORE();var ORD=null,CNT=0;' +
-        'onmessage=function(e){var m=e.data;if(m.ord){ORD=m.ord;CNT=m.count;return;}' +
-        'try{var p=C[m.fn].apply(null,m.args);if(!p){postMessage({name:m.name,id:m.id,err:"empty"});return;}var al=C.alignForm(p,ORD,CNT);postMessage({name:m.name,id:m.id,al:al},[al.buffer]);}' +
-        'catch(x){postMessage({name:m.name,id:m.id,err:String(x)});}};';
-      var url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
-      var wk = new Worker(url);
-      wk.onmessage = function (e) {
-        var m = e.data, rq = self._freq[m.id];
-        delete self._freq[m.id];
-        if (m.err || self._fwant[m.name] !== m.id) return;
-        self._setAligned(m.name, m.al);
-        if (rq && rq[3]) rq[3](m.name);
-      };
-      wk.onerror = function () {
-        // worker non disponibile: si ricalcola tutto sul thread principale
-        try { wk.terminate(); } catch (x) {}
-        self._fw = null;
-        var rq = self._freq; self._freq = {};
-        Object.keys(rq).forEach(function (k) { var a = rq[k]; self.buildForm(a[0], a[1], a[2], a[3]); });
-      };
-      wk.postMessage({ ord: this.bodyOrd, count: this.bodyCount });
-      this._fw = wk;
-    } catch (err) { this._fw = null; }
-    return this._fw;
-  };
-  Holo.prototype.hasForm = function (name) { return name === 'ath' ? this.ready : (name === 'gal' || !!(this.forms[name] && this.forms[name].ready)); };
-  Holo.prototype._buf = function (data) {
-    var gl = this.gl, b = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    return b;
-  };
-  Holo.prototype.setPlates = function (plates) {
-    var key = plates.join(',');
-    if (key === this._plKey) return;
-    this._plKey = key; this.plates = plates.slice();
-    var data = C.makeBarbell(plates), gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.barBuf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    this.barCount = data.length / STRIDE;
-    var maxR = 0; plates.forEach(function (k) { if (PLATE[k] && PLATE[k][0] > maxR) maxR = PLATE[k][0]; });
-    this.plateR = maxR || 0.225;
-    this.barPulse = 1;
-  };
-  Holo.prototype.resize = function () {
-    var dpr = Math.min(global.devicePixelRatio || 1, this.dprMax);
-    var w = this.cv.clientWidth || global.innerWidth, h = this.cv.clientHeight || global.innerHeight;
-    this.W = w; this.H = h; this.dpr = dpr;
-    var W = Math.round(w * dpr), H = Math.round(h * dpr);
-    if (this.cv.width !== W || this.cv.height !== H) { this.cv.width = W; this.cv.height = H; }
-    if (this.hud) {
-      var hd = Math.min(global.devicePixelRatio || 1, 2);
-      this.hdpr = hd;
-      var HW = Math.round(w * hd), HH = Math.round(h * hd);
-      if (this.hud.width !== HW || this.hud.height !== HH) { this.hud.width = HW; this.hud.height = HH; }
-    }
-  };
-  Holo.prototype.setExercise = function (ex, instant) {
-    if (ex === this.ex && !this.pendingEx) return;
-    if (instant) { this.ex = ex; this.pendingEx = null; this.trail = []; return; }
-    if (ex === this.ex) { this.pendingEx = null; this.asmTarget = 1; return; }
-    this.pendingEx = ex; this.asmTarget = 0;
-  };
-  Holo.prototype.solve = function (st) {
-    var P = this.pose, t = this.time, d = st.d == null ? 0 : st.d;
-    switch (this.ex) {
-      case 'deadlift': poseDeadlift(P, d, t); break;
-      case 'press': posePress(P, d, t); break;
-      case 'bench': poseBench(P, d, t); break;
-      case 'stand': poseStand(P, st.flex || 0, t); break;
-      case 'row': poseRow(P, d, t); break;
-      case 'curl': poseCurl(P, d, t); break;
-      default: poseSquat(P, d, st.grip == null ? 1 : st.grip, t);
-    }
-  };
-  // proiezione mondo → schermo (px CSS)
-  Holo.prototype.project = function (p) { return this.projectRaw(mv(this.Mr, p)); };
-  Holo.prototype.projectRaw = function (q) {
-    var V = this.VP;
-    var x = V[0] * q[0] + V[4] * q[1] + V[8] * q[2] + V[12];
-    var y = V[1] * q[0] + V[5] * q[1] + V[9] * q[2] + V[13];
-    var w = V[3] * q[0] + V[7] * q[1] + V[11] * q[2] + V[15];
-    var r = this.rect;
-    return [r.cx + (x / w) * r.h * 0.5, r.cy - (y / w) * r.h * 0.5, w];
-  };
-  function typeOf(H, name) { return name === 'ath' ? 1 : (name === 'gal' ? 2 : 0); }
-  Holo.prototype.frame = function (dt, st) {
-    this.time += dt;
-    var gl = this.gl;
-    // transizione esercizio: dissolvenza → cambio → riassemblaggio
-    var sp = this.asmTarget > this.asm ? 1.6 : 3.2;
-    this.asm += clamp(this.asmTarget - this.asm, -sp * dt, sp * dt);
-    if (this.pendingEx && this.asm <= 0.001) { this.ex = this.pendingEx; this.pendingEx = null; this.asmTarget = 1; this.trail = []; }
-    if (st.asm != null) this.asmExt = st.asm;
-    var asm = Math.min(this.asm, st.asm == null ? 1 : st.asm);
-
-    // forme: sorgente → destinazione
-    var F = st.form || null, src = F ? F.src : 'ath', dst = F ? F.dst : 'ath', fm = F ? clamp(F.m, 0, 1) : 0;
-    if (!this.hasForm(src)) src = this.ready ? 'ath' : 'gal';
-    if (!this.hasForm(dst)) dst = this.ready ? 'ath' : 'gal';
-    var tS = typeOf(this, src), tD = typeOf(this, dst), formsOn = !(tS === 1 && tD === 1);
-    var kq = smooth(clamp(fm * 1.6 - 0.3, 0, 1));
-    var aw = mix(tS === 1 ? 1 : 0, tD === 1 ? 1 : 0, kq);   // quanto "atleta" è a schermo
-    this.athW = aw;
-
-    this.solve(st);
-    var P = this.pose;
-    var yaw = st.yaw || 0, pitch = st.pitch || 0;
-    this.Ry = Ry(yaw);
-    this.Mr = pitch ? mm(Rx(pitch), this.Ry) : this.Ry;
-    var fit = FIT[this.ex] || FIT.squat, r0 = st.rect, ff = st.fit == null ? aw : st.fit;
-    this.rect = { cx: r0.cx, cy: r0.cy + r0.h * ((1 - fit.s) * 0.5 + fit.dy) * ff, h: r0.h * mix(1, fit.s, ff) };
-    var model = new Float32Array(m4from(this.Mr, [0, 0, 0]));
-    for (var i = 0; i < NB; i++) {
-      var R = P.R[i], o = P.O[i], ro = REST_O[i], t = sub(o, mv(R, ro));
-      this.boneBuf.set(m4from(R, t), i * 16);
-    }
-    var W = this.W, H = this.H, r = this.rect;
-    var sx = r.h / W, sy = r.h / H, ox = 2 * r.cx / W - 1, oy = 1 - 2 * r.cy / H;
-    gl.viewport(0, 0, this.cv.width, this.cv.height);
-    if (!st.noClear) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
-    var alpha = st.opacity == null ? 1 : st.opacity;
-    this.visible = alpha > 0.003 && r.h > 10 && (this.ready || (tS === 2 && tD === 2));
-    if (this.visible) {
-      gl.useProgram(this.pr);
-      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE);
-      var L = this.loc;
-      gl.uniformMatrix4fv(L.uBones, false, this.boneBuf);
-      gl.uniformMatrix4fv(L.uModel, false, model);
-      gl.uniformMatrix4fv(L.uVP, false, this.VP);
-      gl.uniform4f(L.uScreen, sx, sy, ox, oy);
-      gl.uniform3f(L.uCam, this.camPos[0], this.camPos[1], this.camPos[2]);
-      gl.uniform1f(L.uTime, this.time);
-      var ppm = r.h * 0.5; // pixel CSS per metro
-      this.ppm = ppm;
-      var px = clamp(ppm * 0.0046, 1.05, 5.5) * this.dpr * (st.pointScale || 1);
-      gl.uniform1f(L.uPx, px);
-      gl.uniform1f(L.uMorph, st.morph || 0);
-      gl.uniform1f(L.uAsm, formsOn && aw < 0.5 ? 1 : asm);
-      var scanY = st.calm ? -10 : ((this.time * 0.42) % 1.6) * 1.6 - 0.25;
-      gl.uniform1f(L.uScan, scanY);
-      this._gl = this._gl || 0;
-      this._gt = (this._gt == null ? 4 : this._gt) - dt;
-      if (this._gt <= 0) { this._gl = 0.16; this._gt = 6 + Math.random() * 7; }
-      this._gl = Math.max(0, this._gl - dt);
-      gl.uniform1f(L.uGlitch, this._gl > 0 && !st.calm && st.glitch ? 1 : 0);
-      // densità adattiva: meno punti quando la figura è piccola
-      var dens = clamp(Math.pow(ppm / 380, 1.25), this.N < 40000 ? 0.72 : 0.34, 1);
-      if (formsOn && aw < 0.5) dens = 1;
-      gl.uniform1f(L.uDim, clamp(0.72 + (ppm < 250 ? 0.1 : 0), 0.6, 1.1) * (st.dim || 1));
-      this.barPulse = Math.max(0, (this.barPulse || 0) - dt * 1.2);
-      var barA = (st.bar == null ? 1 : st.bar), benchA = this.ex === 'bench' ? 1 : 0;
-      if (this.ex === 'stand') barA = 0;
-      if (!this.ready) { barA = 0; benchA = 0; }
-      var awp = smooth((aw - 0.72) / 0.28);
-      barA *= awp; benchA *= awp;
-      var gridA = clamp(st.grid || 0, 0, 1) * (this.ready ? 1 : 0);
-      gl.uniform4f(L.uGroupA, 1, barA, benchA, gridA);
-      // mappa di attivazione: tensione dalla fase della ripetizione
-      var dd0 = clamp(st.d == null ? 0 : st.d, 0, 1), ex0 = this.ex, ten;
-      if (ex0 === 'stand') ten = 0.15 + 0.85 * smooth(st.flex || 0);
-      else if (ex0 === 'press') ten = 0.4 + 0.6 * Math.sin(PI * dd0);
-      else ten = 0.3 + 0.7 * Math.pow(dd0, 0.8);
-      if (dt > 0.002 && this._pd != null) {
-        var dv = (dd0 - this._pd) / dt, up = ex0 === 'press' || ex0 === 'row' || ex0 === 'curl';
-        if (up ? dv > 0.05 : dv < -0.05) ten = Math.min(1, ten + 0.18);
-      }
-      this._pd = dd0;
-      var heat = clamp(st.heat || 0, 0, 1.2) * asm, tab = ACT[ex0] || ACT.squat;
-      this.act = this.act || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-      var ka = dt > 0.002 ? 1 - Math.exp(-dt * 7) : 1, A = this.act;
-      var AO = st.act;
-      for (var ai = 0; ai < 12; ai++) A[ai] += ((AO ? AO[ai] : tab[ai] * ten * heat) - A[ai]) * ka;
-      gl.uniform4f(L.uAct0, A[0], A[1], A[2], A[3]);
-      gl.uniform4f(L.uAct1, A[4], A[5], A[6], A[7]);
-      gl.uniform4f(L.uAct2, A[8], A[9], A[10], A[11]);
-      gl.uniform1f(L.uVel, st.vel || 0);
-      gl.uniform1f(L.uHeat, st.act ? clamp(st.heat || 0, 0, 1) : clamp(heat * Math.max(ten, 0.5), 0, 1));
-      var asp = W / H;
-      var pt = st.ptr, prad = clamp(r.h / H * 0.17, 0.07, 0.17);
-      if (pt && pt.s > 0.002) gl.uniform4f(L.uPtr, 2 * pt.x / W - 1, 1 - 2 * pt.y / H, pt.s, prad);
-      else gl.uniform4f(L.uPtr, 0, 0, 0, prad);
-      // forme
-      var rA = F && F.rotA ? F.rotA : I3, rB = F && F.rotB ? F.rotB : I3;
-      gl.uniformMatrix3fv(L.uRotA, false, new Float32Array(mT(rA)));
-      gl.uniformMatrix3fv(L.uRotB, false, new Float32Array(mT(rB)));
-      gl.uniform4f(L.uForm, fm, tS, tD, F && F.flow != null ? F.flow : 1);
-      gl.uniform4f(L.uFormK, F && F.spin != null ? F.spin : 0.22, asp, formsOn ? 1 : 0, F && F.scan != null ? F.scan : 0.5);
-      var fk = (F && F.fk) || [0.9, 0.35, 0.55, 0.16];
-      gl.uniform4f(L.uFlowK, fk[0], fk[1], fk[2], fk[3]);
-      var forms = this.forms;
-      function bindForm(loc, name, on) {
-        if (loc < 0) return;
-        var f = on && forms[name];
-        if (f && f.ready) { gl.bindBuffer(gl.ARRAY_BUFFER, f.buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 16, 0); }
-        else { gl.disableVertexAttribArray(loc); gl.vertexAttrib4f(loc, 0, 0, 0, 0); }
-      }
-      function draw(buf, count, glow, body) {
-        if (count <= 0) return;
-        bindForm(L.aFA, src, body && formsOn && tS === 0);
-        bindForm(L.aFB, dst, body && formsOn && tD === 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        var so = STRIDE * 4;
-        [['aPos', 3, 0], ['aNrm', 3, 12], ['aMor', 3, 24], ['aSkin', 3, 36], ['aRnd', 4, 48]].forEach(function (a) {
-          var l = L[a[0]]; if (l < 0) return;
-          gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, a[1], gl.FLOAT, false, so, a[2]);
-        });
-        gl.uniform1f(L.uGlow, glow ? 1 : 0);
-        gl.uniform1f(L.uAlpha, alpha);
-        gl.drawArrays(gl.POINTS, 0, count);
-      }
-      if (gridA > 0.01) draw(this.gridBuf, this.gridCount, false, false);
-      var nb = Math.round(this.bodyCount * dens);
-      draw(this.bodyBuf, Math.round(nb * 0.16), true, true);
-      draw(this.bodyBuf, nb, false, true);
-      if (barA > 0.01) { draw(this.barBuf, Math.round(this.barCount * 0.2), true, false); draw(this.barBuf, this.barCount, false, false); }
-      if (benchA > 0.01) draw(this.benchBuf, this.benchCount, false, false);
-    }
-    // traiettoria bilanciere + velocità
-    if (this.ex !== 'stand') {
-      var by = P.bar[1];
-      if (this.lastBarY != null && dt > 0) {
-        var v = Math.abs(by - this.lastBarY) / dt;
-        this.vel += (v - this.vel) * Math.min(1, dt * 4);
-      }
-      this.lastBarY = by;
-      if (this.time - (this._tp || 0) > 0.016 || this.time < (this._tp || 0)) {
-        this._tp = this.time;
-        this.trail.push(P.bar.slice());
-        if (this.trail.length > 230) this.trail.shift();
-      }
-    }
-    this.drawHud(st, alpha * smooth(asm * 1.25 - 0.25) * (this.ready ? smooth((aw - 0.6) / 0.4) : 0));
-    // fascio di "teletrasporto" quando l'atleta si materializza in una nuova sezione
-    if (!st.calm && aw > 0.99) this.drawBeam(alpha * Math.sin(PI * clamp(asm, 0, 1)) * (asm < 0.999 ? 1 : 0));
-    if (st.hudExtra) st.hudExtra(this.hctx, this);
-  };
-  Holo.prototype.drawBeam = function (k) {
-    var ctx = this.hctx;
-    if (!ctx || k < 0.02 || !this.visible) return;
-    var self = this, pr = function (p) { return self.project(p); };
-    var cz = this.ex === 'bench' ? 0.05 : 0.04;
-    var b0 = pr([0, 0, cz]), b1 = pr([0, 2.15, cz]), e0 = pr([0.62, 0, cz]);
-    var w = Math.max(12, Math.abs(e0[0] - b0[0]) * 1.05), x = b0[0], y0 = b1[1], hh = b0[1] - b1[1];
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    [[1, 0.035], [0.55, 0.05], [0.22, 0.08]].forEach(function (L) {
-      var ww = w * L[0], g = ctx.createLinearGradient(0, y0, 0, b0[1]);
-      g.addColorStop(0, 'rgba(0,82,255,0)'); g.addColorStop(0.55, 'rgba(37,99,235,' + (L[1] * k).toFixed(3) + ')'); g.addColorStop(1, 'rgba(110,150,255,' + (L[1] * 1.6 * k).toFixed(3) + ')');
-      ctx.fillStyle = g; ctx.fillRect(x - ww, y0, ww * 2, hh);
-    });
-    // linee di scansione che salgono
-    for (var i = 0; i < 6; i++) {
-      var f = ((this.time * 0.9 + i / 6) % 1), yy = b0[1] - f * hh, a = k * (1 - f) * 0.55;
-      ctx.fillStyle = 'rgba(255,255,255,' + a.toFixed(3) + ')';
-      ctx.fillRect(x - w * 0.9, yy, w * 1.8, 1.2);
-    }
-    // anello a terra che si espande
-    ctx.translate(x, b0[1]); ctx.scale(1, 0.28);
-    ctx.beginPath(); ctx.arc(0, 0, w * (0.9 + (1 - k) * 0.6), 0, 2 * PI);
-    ctx.strokeStyle = 'rgba(255,255,255,' + (0.5 * k).toFixed(3) + ')'; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.restore();
-  };
-
-  /* ------------------------------------------------------------------
-     HUD 2D (annotazioni ingegneristiche)
-     ------------------------------------------------------------------ */
-  function angleAt(a, b, c) { var u = norm(sub(a, b)), v = norm(sub(c, b)); return Math.acos(clamp(dot(u, v), -1, 1)) / D2R; }
-  Holo.prototype.drawHud = function (st, a) {
-    var ctx = this.hctx; if (!ctx) return;
-    var hd = this.hdpr, A0 = a;
-    ctx.setTransform(hd, 0, 0, hd, 0, 0);
-    ctx.clearRect(0, 0, this.W, this.H);
-    var ov = st.overlays || {};
-    if (a < 0.01 || !this.visible) return;
-    var self = this, P = this.pose, j = P.j, pr = function (p) { return self.project(p); };
-    var s = clamp(this.ppm / 420, 0.62, 1.5);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    var fsc = Math.max(s, this.W < 640 ? 0.86 : 0.8), cmp = this.W < 640 ? 0.62 : 1;
-    var font = function (sz, w) { return (w || 600) + ' ' + Math.round(sz * fsc * 10) / 10 + 'px Inter, system-ui, sans-serif'; };
-    function line(p, q, col, w, dash) {
-      ctx.beginPath(); ctx.setLineDash(dash || []); ctx.strokeStyle = col; ctx.lineWidth = w;
-      ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); ctx.setLineDash([]);
-    }
-    function dotp(p, r, col, fill) {
-      ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 2 * PI);
-      if (fill) { ctx.fillStyle = col; ctx.fill(); } else { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.stroke(); }
-    }
-    function label(p, txt, sub2, dir, col, al) {
-      var a = al == null ? A0 : al;
-      var dx = (dir || 1) * 46 * s * cmp, dy = -18 * s, q = [p[0] + dx, p[1] + dy];
-      line(p, q, 'rgba(255,255,255,' + 0.4 * a + ')', 1);
-      line(q, [q[0] + (dir || 1) * 10 * s, q[1]], 'rgba(255,255,255,' + 0.4 * a + ')', 1);
-      ctx.font = font(11, 500); ctx.textBaseline = 'alphabetic';
-      ctx.textAlign = (dir || 1) > 0 ? 'left' : 'right';
-      var tx = q[0] + (dir || 1) * 14 * s;
-      ctx.fillStyle = col || 'rgba(255,255,255,' + 0.95 * a + ')';
-      ctx.fillText(txt, tx, q[1] + 4 * s);
-      if (sub2) { ctx.font = font(9.5, 400); ctx.fillStyle = 'rgba(255,255,255,' + 0.56 * a + ')'; ctx.fillText(sub2, tx, q[1] + 15 * fsc); }
-    }
-    // piattaforma / anelli a terra
-    if (ov.platform !== false) {
-      var pa = (ov.platform == null ? 1 : ov.platform) * a;
-      var cz = this.ex === 'bench' ? 0.05 : 0.04;
-      var gc = pr([0, 0, cz]), ge = pr([0.75, 0, cz]), grx = Math.abs(ge[0] - gc[0]) || 1;
-      ctx.save(); ctx.translate(gc[0], gc[1]); ctx.scale(1, 0.28);
-      var gg = ctx.createRadialGradient(0, 0, 0, 0, 0, grx);
-      gg.addColorStop(0, 'rgba(0,82,255,' + 0.26 * pa + ')'); gg.addColorStop(0.45, 'rgba(0,82,255,' + 0.07 * pa + ')'); gg.addColorStop(1, 'rgba(0,82,255,0)');
-      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0, 0, grx, 0, 2 * PI); ctx.fill(); ctx.restore();
-      [[0.62, 0.32], [0.5, 0.55], [0.36, 0.22]].forEach(function (rr, k) {
-        ctx.beginPath();
-        for (var i = 0; i <= 64; i++) {
-          var an = i / 64 * 2 * PI, q = pr([Math.cos(an) * rr[0], 0, cz + Math.sin(an) * rr[0]]);
-          if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
-        }
-        ctx.strokeStyle = 'rgba(255,255,255,' + rr[1] * 0.55 * pa + ')'; ctx.lineWidth = 1;
-        if (k === 0) ctx.setLineDash([2, 6]);
-        ctx.stroke(); ctx.setLineDash([]);
-      });
-      for (var i = 0; i < 48; i++) {
-        var an = i / 48 * 2 * PI + this.time * 0.15, r0 = 0.62, r1 = i % 4 === 0 ? 0.68 : 0.65;
-        line(pr([Math.cos(an) * r0, 0, cz + Math.sin(an) * r0]), pr([Math.cos(an) * r1, 0, cz + Math.sin(an) * r1]), 'rgba(255,255,255,' + 0.16 * pa + ')', 1);
-      }
-    }
-    // scheletro cinematico
-    if (ov.skeleton > 0.004) {
-      var ka = ov.skeleton * a;
-      var chains = [['ankleL', 'kneeL', 'hipL'], ['ankleR', 'kneeR', 'hipR'], ['hipL', 'hipR'], ['pelvis', 'chest', 'neck', 'headC'],
-        ['shL', 'shR'], ['shL', 'elL', 'gripL'], ['shR', 'elR', 'gripR'], ['heelL', 'toeL'], ['heelR', 'toeR'], ['ankleL', 'heelL'], ['ankleR', 'heelR']];
-      chains.forEach(function (c) {
-        for (var i = 0; i < c.length - 1; i++) {
-          if (!j[c[i]] || !j[c[i + 1]]) continue;
-          line(pr(j[c[i]]), pr(j[c[i + 1]]), 'rgba(255,255,255,' + 0.55 * ka + ')', 1.2);
-        }
-      });
-      ['ankleL', 'kneeL', 'hipL', 'ankleR', 'kneeR', 'hipR', 'shL', 'shR', 'elL', 'elR', 'neck', 'pelvis'].forEach(function (k) {
-        if (!j[k]) return; var q = pr(j[k]);
-        dotp(q, 3.2 * s, 'rgba(255,255,255,' + 0.9 * ka + ')', true);
-        dotp(q, 7 * s, 'rgba(70,125,255,' + 0.85 * ka + ')');
-      });
-    }
-    // angoli articolari
-    if (ov.angles > 0.004) {
-      var aa = ov.angles * a;
-      var near = this.nearSide();
-      var K = near > 0 ? 'L' : 'R';
-      var knee = j['knee' + K], hip = j['hip' + K], ank = j['ankle' + K], sh = j['sh' + K];
-      var kneeA = 180 - angleAt(hip, knee, ank), hipA = 180 - angleAt(sh, hip, knee);
-      var shin = sub(knee, ank), ankA = Math.atan2(Math.sqrt(shin[0] * shin[0] + shin[2] * shin[2]), shin[1]) / D2R;
-      var arc = function (c, p1, p2, rad, col) {
-        var C = pr(c), A = pr(p1), B = pr(p2);
-        var a1 = Math.atan2(A[1] - C[1], A[0] - C[0]), a2 = Math.atan2(B[1] - C[1], B[0] - C[0]);
-        var dd = a2 - a1; while (dd > PI) dd -= 2 * PI; while (dd < -PI) dd += 2 * PI;
-        ctx.beginPath(); ctx.arc(C[0], C[1], rad * s, a1, a1 + dd, dd < 0);
-        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(C[0], C[1]); ctx.arc(C[0], C[1], rad * s, a1, a1 + dd, dd < 0); ctx.closePath();
-        ctx.fillStyle = 'rgba(0,82,255,' + 0.24 * aa + ')'; ctx.fill();
-      };
-      var dir = this.screenDir();
-      if (this.ex === 'bench' || this.ex === 'press' || this.ex === 'curl') {
-        var el = j['el' + K], gp = j['grip' + K];
-        var elA = 180 - angleAt(sh, el, gp), shA = angleAt(hip, sh, el);
-        arc(el, sh, gp, 26, 'rgba(255,255,255,' + 0.95 * aa + ')');
-        arc(sh, hip, el, 30, 'rgba(255,255,255,' + 0.95 * aa + ')');
-        label(pr(el), 'Gomito ' + Math.round(elA) + '°', 'Flessione', -dir, 'rgba(255,255,255,' + aa + ')', aa);
-        label(pr(sh), 'Spalla ' + Math.round(shA) + '°', 'Flessione', dir, 'rgba(255,255,255,' + aa + ')', aa);
-      } else {
-        arc(knee, hip, ank, 30, 'rgba(255,255,255,' + 0.95 * aa + ')');
-        arc(hip, sh, knee, 34, 'rgba(255,255,255,' + 0.95 * aa + ')');
-        label(pr(knee), 'Ginocchio ' + Math.round(kneeA) + '°', 'Flessione', -dir, 'rgba(255,255,255,' + aa + ')', aa);
-        label(pr(hip), 'Anca ' + Math.round(hipA) + '°', 'Flessione', dir, 'rgba(255,255,255,' + aa + ')', aa);
-        label(pr(ank), 'Caviglia ' + Math.round(ankA) + '°', 'Dorsiflessione', -dir, 'rgba(255,255,255,' + aa + ')', aa);
-      }
-    }
-    // vettori di forza e bracci di leva
-    if (ov.forces > 0.004) {
-      var fa = ov.forces * a, bar = P.bar, dir2 = this.screenDir();
-      var B0 = pr(bar), Bd = pr([bar[0], bar[1] - 0.34, bar[2]]);
-      this.arrow(Bd, B0, 'rgba(255,255,255,' + 0.95 * fa + ')', 2, true);
-      if (this.ex !== 'bench') {
-        var mf = j.ankleL ? [0, 0.005, (j.ankleL[2] + j.toeL[2]) * 0.5 - 0.03] : [0, 0, 0.04];
-        var G0 = pr(mf), G1 = pr([mf[0], mf[1] + 0.3, mf[2]]);
-        this.arrow(G0, G1, 'rgba(0,82,255,' + fa + ')', 2.4);
-      }
-      line(pr([0, bar[1], bar[2]]), pr([0, this.ex === 'bench' ? 0.45 : 0.0, bar[2]]), 'rgba(255,255,255,' + 0.5 * fa + ')', 1, [4, 5]);
-      var K2 = this.nearSide() > 0 ? 'L' : 'R';
-      var arms = this.ex === 'bench' ? [['sh' + K2, 'Braccio di leva · Spalla'], ['el' + K2, 'Braccio di leva · Gomito']]
-        : this.ex === 'curl' ? [['el' + K2, 'Braccio di leva · Gomito']]
-        : this.ex === 'press' ? [['sh' + K2, 'Braccio di leva · Spalla'], ['hip' + K2, 'Braccio di leva · Anca']]
-        : [['hip' + K2, 'Braccio di leva · Anca'], ['knee' + K2, 'Braccio di leva · Ginocchio']];
-      arms.forEach(function (it, k) {
-        var p = j[it[0]]; if (!p) return;
-        var q = [p[0], p[1], bar[2]];
-        line(pr(p), pr(q), 'rgba(255,255,255,' + 0.8 * fa + ')', 1.4, [3, 4]);
-        var m = Math.abs(p[2] - bar[2]);
-        var mid = pr([p[0], p[1], (p[2] + bar[2]) / 2]);
-        ctx.font = font(10, 600); ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,' + 0.95 * fa + ')';
-        ctx.fillText(m.toFixed(2) + ' m', mid[0], mid[1] - 7 * s);
-        if (k === 0) label(pr(q), it[1], 'Momento = F × d', dir2, 'rgba(255,255,255,' + fa + ')', fa);
-      });
-      label(B0, st.loadLabel || 'Carico', 'Vettore peso', -dir2, 'rgba(255,255,255,' + fa + ')', fa);
-    }
-    // bar path + velocità
-    if (ov.barpath > 0.004) {
-      var ba = ov.barpath * a, tr = this.trail, ex = this.nearSide() * 0.76;
-      var mfz = j.ankleL ? (j.ankleL[2] + j.toeL[2]) * 0.5 - 0.03 : 0.04;
-      line(pr([ex, 0, mfz]), pr([ex, 2.15, mfz]), 'rgba(110,150,255,' + 0.6 * ba + ')', 1, [2, 6]);
-      if (tr.length > 2) {
-        ctx.save(); ctx.shadowColor = 'rgba(0,82,255,' + ba + ')'; ctx.shadowBlur = 8;
-        for (var t = 1; t < tr.length; t++) {
-          var p0 = pr([tr[t - 1][0] + ex, tr[t - 1][1], tr[t - 1][2]]), p1 = pr([tr[t][0] + ex, tr[t][1], tr[t][2]]);
-          line(p0, p1, 'rgba(255,255,255,' + (0.15 + 0.85 * t / tr.length) * ba + ')', 2.6);
-        }
-        ctx.restore();
-      }
-      var Bp = pr([P.bar[0] + ex, P.bar[1], P.bar[2]]);
-      dotp(Bp, 5 * s, 'rgba(255,255,255,' + ba + ')', true);
-      dotp(Bp, 12 * s, 'rgba(110,150,255,' + ba + ')');
-      var dir3 = this.screenDir();
-      label(Bp, 'Bar path', 'v ' + this.vel.toFixed(2) + ' m/s', dir3, 'rgba(255,255,255,' + ba + ')', ba);
-      // mini grafico velocità
-      this.velHist = this.velHist || [];
-      this.velHist.push(this.vel); if (this.velHist.length > 120) this.velHist.shift();
-    }
-    // anelli antropometrici
-    if (ov.rings > 0.004) {
-      var ra = ov.rings * a, m = st.morph || 0;
-      var items = [
-        { b: B_CHE, c: [0, 1.32, 0.0], rx: 0.2, rz: 0.15, t: 'Torace', v: 2.1 },
-        { b: B_SPI, c: [0, 1.1, 0.0], rx: 0.165, rz: 0.125, t: 'Vita', v: -0.8 },
-        { b: B_UAL, c: add(J.shL, mul(dA, 0.16)), rx: 0.058, rz: 0.058, t: 'Braccio', v: 0.4, ax: true },
-        { b: B_THL, c: add(J.hipL, [0.01, -0.17, 0.0]), rx: 0.098, rz: 0.098, t: 'Quadricipiti', v: 1.2 }
-      ];
-      var dir4 = this.screenDir();
-      items.forEach(function (it, k) {
-        var R = P.R[it.b], O = P.O[it.b], ro = REST_O[it.b];
-        var g = 1 + (m > 0 ? -0.06 * m * Math.sign(it.v) : 0);
-        ctx.beginPath();
-        for (var i = 0; i <= 48; i++) {
-          var an = i / 48 * 2 * PI, lp;
-          if (it.ax) { var u = norm(cross(dA, [0, 0, 1])); lp = add(it.c, add(mul(u, Math.cos(an) * it.rx * g), mul([0, 0, 1], Math.sin(an) * it.rz * g))); }
-          else lp = add(it.c, [Math.cos(an) * it.rx * g, 0, Math.sin(an) * it.rz * g]);
-          var wp = add(O, mv(R, sub(lp, ro))), q = pr(wp);
-          if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
-        }
-        ctx.strokeStyle = 'rgba(255,255,255,' + 0.8 * ra + ')'; ctx.lineWidth = 1.4; ctx.setLineDash([3, 4]); ctx.stroke(); ctx.setLineDash([]);
-        var edge = add(O, mv(R, sub(add(it.c, [dir4 * it.rx * g * (it.ax ? 0.4 : 1), 0, 0]), ro)));
-        var val = it.v * (1 - m);
-        label(pr(edge), it.t, (val >= 0 ? '+' : '−') + Math.abs(val).toFixed(1) + ' cm', k % 2 ? dir4 : dir4, 'rgba(255,255,255,' + ra + ')', ra);
-      });
-    }
-    // etichetta carico (calcolatore)
-    if (ov.load > 0.004 && P.bar[1] > -1) {
-      var la = ov.load * a, Bq = pr(add(P.bar, [0, 0.0, 0]));
-      var plateEnd = pr(add(P.bar, [0.95, this.plateR + 0.03, 0]));
-      ctx.font = font(12, 600); ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(255,255,255,' + la + ')';
-      ctx.fillText(st.loadLabel || '', plateEnd[0], plateEnd[1] - 4 * s);
-    }
-  };
-  Holo.prototype.arrow = function (a, b, col, w, down) {
-    var ctx = this.hctx, s = clamp(this.ppm / 420, 0.62, 1.5);
-    ctx.beginPath(); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    var tip = down ? a : b, from = down ? b : a;
-    var an = Math.atan2(tip[1] - from[1], tip[0] - from[0]), h = 9 * s;
-    ctx.beginPath(); ctx.moveTo(tip[0], tip[1]);
-    ctx.lineTo(tip[0] - h * Math.cos(an - 0.45), tip[1] - h * Math.sin(an - 0.45));
-    ctx.lineTo(tip[0] - h * Math.cos(an + 0.45), tip[1] - h * Math.sin(an + 0.45));
-    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
-  };
-  // lato della figura più vicino alla camera (+1 sinistro, -1 destro)
-  Holo.prototype.nearSide = function () { var q = mv(this.Mr || this.Ry, [1, 0, 0]); return q[2] >= 0 ? 1 : -1; };
-  // direzione "avanti" della figura sullo schermo (per orientare le etichette)
-  Holo.prototype.screenDir = function () { var q = mv(this.Mr || this.Ry, [0, 0, 1]); return q[0] >= 0 ? 1 : -1; };
-  /* Punti del corpo visibili (rivolti alla camera) proiettati sullo schermo.
-     fn(muscolo, x, y, profondità) per ogni punto: usata per rilevare il muscolo
-     sotto il puntatore e per ancorare l'etichetta del muscolo selezionato. */
-  Holo.prototype.eachVisiblePoint = function (fn) {
-    var pk = this.pick; if (!pk || !this.rect || !this.Mr) return false;
-    var B = this.boneBuf, M = this.Mr, cam = this.camPos, P = pk.P, Nn = pk.N, S = pk.S;
-    for (var i = 0; i < pk.n; i++) {
-      var i3 = i * 3, o0 = (S[i3] | 0) * 16, o1 = (S[i3 + 1] | 0) * 16, w = S[i3 + 2], w0 = 1 - w;
-      var px = P[i3], py = P[i3 + 1], pz = P[i3 + 2], nx = Nn[i3], ny = Nn[i3 + 1], nz = Nn[i3 + 2];
-      var m0 = B[o0] * w0 + B[o1] * w, m1 = B[o0 + 1] * w0 + B[o1 + 1] * w, m2 = B[o0 + 2] * w0 + B[o1 + 2] * w;
-      var m4 = B[o0 + 4] * w0 + B[o1 + 4] * w, m5 = B[o0 + 5] * w0 + B[o1 + 5] * w, m6 = B[o0 + 6] * w0 + B[o1 + 6] * w;
-      var m8 = B[o0 + 8] * w0 + B[o1 + 8] * w, m9 = B[o0 + 9] * w0 + B[o1 + 9] * w, m10 = B[o0 + 10] * w0 + B[o1 + 10] * w;
-      var wx = m0 * px + m4 * py + m8 * pz + B[o0 + 12] * w0 + B[o1 + 12] * w;
-      var wy = m1 * px + m5 * py + m9 * pz + B[o0 + 13] * w0 + B[o1 + 13] * w;
-      var wz = m2 * px + m6 * py + m10 * pz + B[o0 + 14] * w0 + B[o1 + 14] * w;
-      var ux = m0 * nx + m4 * ny + m8 * nz, uy = m1 * nx + m5 * ny + m9 * nz, uz = m2 * nx + m6 * ny + m10 * nz;
-      var q = mv(M, [wx, wy, wz]), n2 = mv(M, [ux, uy, uz]);
-      if (n2[0] * (cam[0] - q[0]) + n2[1] * (cam[1] - q[1]) + n2[2] * (cam[2] - q[2]) <= 0) continue;
-      var sp = this.projectRaw(q);
-      fn(pk.M[i], sp[0], sp[1], sp[2]);
-    }
-    return true;
-  };
-  // muscolo sotto il punto (x, y) in px CSS del canvas; 0 = corpo senza distretto, -1 = vuoto
-  Holo.prototype.pickAt = function (x, y, rad) {
-    var r2 = rad * rad, hits = [], minW = 1e9;
-    this.eachVisiblePoint(function (mu, sx, sy, w) {
-      var dx = sx - x, dy = sy - y, d2 = dx * dx + dy * dy;
-      if (d2 > r2) return;
-      hits.push(mu, w, d2); if (w < minW) minW = w;
-    });
-    if (!hits.length) return -1;
-    var votes = {}, best = -1, bv = 0;
-    for (var k = 0; k < hits.length; k += 3) {
-      if (hits[k + 1] > minW + 0.09) continue;            // solo lo strato più vicino alla camera
-      var v = 1 - hits[k + 2] / r2 * 0.7;
-      votes[hits[k]] = (votes[hits[k]] || 0) + v;
-    }
-    Object.keys(votes).forEach(function (m) { if (votes[m] > bv) { bv = votes[m]; best = +m; } });
-    return best;
-  };
-  // baricentro sullo schermo della parte visibile di un muscolo (null se non visibile)
-  Holo.prototype.muscleCenter = function (mu) {
-    var sx = 0, sy = 0, n = 0, top = 1e9;
-    this.eachVisiblePoint(function (m, x, y) { if (m === mu) { sx += x; sy += y; n++; if (y < top) top = y; } });
-    return n > 25 ? { x: sx / n, y: sy / n, top: top, n: n } : null;
-  };
-  Holo.prototype.clear = function () {
-    var gl = this.gl; gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    if (this.hctx) { this.hctx.setTransform(1, 0, 0, 1, 0, 0); this.hctx.clearRect(0, 0, this.hud.width, this.hud.height); }
-  };
-
-  Holo.rep = function (phase) {
-    var f = phase - Math.floor(phase);
-    return f < 0.52 ? smooth(f / 0.52) : 1 - smooth((f - 0.52) / 0.48);
-  };
-  Holo.PLATES = PLATE;
-  Holo.core = C;
-  global.LeverHolo = Holo;
-})(window);
-
-</script>
-<script>
-/* =====================================================================
-   LEVER · OLOGRAMMA DELL'APP
-   Usa lo stesso motore a particelle della landing (LeverHolo, posa "stand").
-   Ogni particella appartiene a un gruppo muscolare: il muscolo selezionato si
-   accende in blu cobalto e il tocco sullo schermo riconosce il muscolo toccato.
-   ===================================================================== */
-(function () {
-  'use strict';
-  var UI = window.LeverUI;
-  if (!UI) return;
-
-  /* Distretti dell'app → gruppi del motore
-     1 quadricipiti · 2 femorali · 3 glutei · 4 polpacci · 5 addome · 6 lombari
-     7 dorso · 8 petto · 9 spalle · 10 bicipiti · 11 tricipiti · 12 adduttori */
-  var MAP = {
-    quadricipiti: [1], femorali: [2], glutei: [3], polpacci: [4], addome: [5],
-    dorso: [7, 6], petto: [8], spalle: [9], bicipiti: [10], tricipiti: [11], adduttori: [12]
-  };
-  var BY_SLOT = {};
-  Object.keys(MAP).forEach(function (id) { MAP[id].forEach(function (s) { BY_SLOT[s] = id; }); });
-  var TAU = Math.PI * 2;
-
-  UI.unlocked.then(function () {
-    try { init(); } catch (err) { if (window.console) console.error('[Lever] Ologramma:', err); UI.hologramFailed(); }
+function createBodyMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED.uTime, uDim: { value: 1 }, uColor: { value: COBALT }, uIce: { value: ICE } },
+    vertexShader: SURFACE_VS, fragmentShader: BODY_FS, ...holoMatOpts
   });
+}
+function createZoneMaterial(edgeU = 1, edgeV = 1, round = 0) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: SHARED.uTime, uHover: { value: 0 }, uActive: { value: 0 }, uBase: { value: 1 },
+      uColor: { value: COBALT }, uIce: { value: ICE }, uEdge: { value: new THREE.Vector2(edgeU, edgeV) }, uRound: { value: round }
+    },
+    vertexShader: SURFACE_VS, fragmentShader: ZONE_FS, ...holoMatOpts
+  });
+}
 
-  function init() {
-    var stage = document.getElementById('stage');
-    var drawerEl = document.getElementById('drawer');
-    var glCv = document.getElementById('holoGl');
-    var hudCv = document.getElementById('holoHud');
-    var labelEl = document.getElementById('holoLabel');
-    var pinEl = document.getElementById('holoPin');
-    var labelName = labelEl.querySelector('.name'), labelMeta = labelEl.querySelector('.meta');
-    var pinName = pinEl.querySelector('.name');
-    if (!window.LeverHolo) { UI.hologramFailed(); return; }
+/* ---------------- GEOMETRIE ---------------- */
+/* Arto "a capsula rastremata": profilo ruotato (Lathe) da y=0 a y=L, con
+   ventre muscolare opzionale. Con t0/t1 e phiStart/phiLength genera porzioni
+   di guscio, usate per i distretti cliccabili (phi=0 → fronte, phi=π → retro). */
+function limbGeometry(L, o) {
+  const { rA, rB, bulge = 0, peak = 0.5, width = 0.3, t0 = 0, t1 = 1, caps = true, add = 0,
+          phiStart = 0, phiLength = Math.PI * 2, steps = 22, radial = 32 } = o;
+  const r = (t) => THREE.MathUtils.lerp(rA, rB, t) + bulge * Math.exp(-Math.pow((t - peak) / width, 2)) + add;
+  const pts = [];
+  if (caps && t0 === 0) {
+    for (let k = 0; k < 7; k++) { const a = -Math.PI / 2 + (k / 7) * (Math.PI / 2); pts.push(new THREE.Vector2(r(0) * Math.cos(a), r(0) * Math.sin(a))); }
+  }
+  for (let i = 0; i <= steps; i++) { const t = t0 + (t1 - t0) * i / steps; pts.push(new THREE.Vector2(r(t), t * L)); }
+  if (caps && t1 === 1) {
+    for (let k = 1; k <= 7; k++) { const a = (k / 7) * (Math.PI / 2); pts.push(new THREE.Vector2(Math.max(0, r(1) * Math.cos(a)), L + r(1) * Math.sin(a))); }
+  }
+  return new THREE.LatheGeometry(pts, radial, phiStart, phiLength);
+}
 
-    var coarse = window.matchMedia('(hover: none), (pointer: coarse)').matches;
-    var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var small = window.innerWidth < 900;
-    var H = new window.LeverHolo(glCv, hudCv, { mobile: coarse || small, points: (coarse || small) ? 22000 : 38000 });
-    H.setExercise('stand', true);
-    glCv.addEventListener('webglcontextlost', function (e) { e.preventDefault(); UI.hologramFailed(); }, false);
+/* Profilo del busto (raggio, altezza) dal cavallo alla base del collo */
+const TORSO_PROFILE = [
+  [0, 0.80], [0.09, 0.808], [0.15, 0.855], [0.168, 0.925], [0.161, 0.99], [0.147, 1.05], [0.141, 1.11],
+  [0.153, 1.20], [0.171, 1.29], [0.181, 1.36], [0.177, 1.42], [0.15, 1.468], [0.09, 1.503], [0.045, 1.518], [0, 1.524]
+];
 
-    /* ---------- stato ---------- */
-    var W = 1, Hh = 1, rect = { cx: 0, cy: 0, h: 0 };
-    var yaw = reduced ? 0 : -0.9, vel = 0, tween = null;
-    var selected = [], hover = null, hoverXY = null, hoverTimer = 0;
-    var ptr = { x: 0, y: 0, s: 0, on: false, mouse: false };
-    var drag = null, needsPick = false, frameN = 0;
-    var act = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/* ---------------- FIGURA UMANA PROCEDURALE (DETTAGLIATA) ----------------
+   Busto, testa e arti sono superfici levigate scolpite con piccoli rilievi
+   anatomici (pettorali, addominali, scapole, colonna, glutei, viso, mani).
+   I distretti cliccabili sono "piastre" che seguono la stessa superficie. */
+const G = (x, w) => Math.exp(-(x * x) / (w * w));
+const angDiff = (a, b) => { const d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); };
+const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-    var fitK = 1;  // 1 = figura intera; <1 su mobile quando il pannello copre la parte bassa
-    function baseRect() { return { h: Math.min(Hh * 0.92, W * 1.5), cy: Hh * 0.5 }; }
-    function resize() {
-      W = Math.max(1, stage.clientWidth); Hh = Math.max(1, stage.clientHeight);
-      H.resize();
-      updateRect(1);
-      kick();
-    }
-    /* Su mobile il pannello esercizi copre la metà bassa dello schermo: la figura
-       si rimpicciolisce e sale nella parte ancora visibile dello stage. */
-    function visibleBottom() {
-      if (!drawerEl || !drawerEl.classList.contains('open') || window.innerWidth > 1023) return Hh;
-      var sr = stage.getBoundingClientRect(), dr = drawerEl.getBoundingClientRect();
-      return Math.max(Hh * 0.3, Math.min(Hh, dr.top - sr.top - 8));
-    }
-    function updateRect(k) {
-      var base = baseRect(), vb = visibleBottom();
-      var target = Math.min(1, Math.max(0.42, vb / Hh));
-      fitK += (target - fitK) * k;
-      var h = base.h * fitK, top = Math.max(0, Math.min(Hh - 20, vb) * 0.5 - h * 0.5);
-      rect = { cx: W / 2, cy: fitK > 0.995 ? base.cy : top + h * 0.5 + h * 0.02, h: h };
-    }
+/* superficie senza cuciture: fonde i vertici duplicati e ricalcola le normali */
+function smoothBody(geo) {
+  if (geo.attributes.normal) geo.deleteAttribute('normal');
+  if (geo.attributes.uv) geo.deleteAttribute('uv');
+  const g = mergeVertices(geo, 1e-5);
+  g.computeVertexNormals();
+  return g;
+}
+/* spinge i vertici lungo il raggio orizzontale (rilievi anatomici sul busto) */
+function displaceRadial(geo, fn) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z);
+    if (r < 1e-5) continue;
+    const nr = Math.max(0.001, r + fn(Math.atan2(x, z), y));
+    p.setXYZ(i, x * nr / r, y, z * nr / r);
+  }
+  p.needsUpdate = true;
+}
+/* rilievi del busto in funzione dell'angolo (0 = fronte, π = retro) e dell'altezza */
+function torsoSculpt(phi, y) {
+  let d = 0;
+  for (const s of [1, -1]) {
+    d += 0.014 * G(angDiff(phi, s * 0.52), 0.42) * G(y - 1.335, 0.068);                 // pettorali
+    d -= 0.005 * G(angDiff(phi, s * 0.5), 0.45) * G(y - 1.258, 0.012);                   // bordo inferiore del pettorale
+    d -= 0.004 * G(angDiff(phi, s * (0.62 - (y - 0.93) * 1.3)), 0.07) * G(y - 0.985, 0.05); // linee inguinali a "V"
+    d += 0.004 * G(angDiff(phi, s * 0.95), 0.28) * G(y - 1.1, 0.07);                    // obliqui
+    d += 0.009 * G(angDiff(phi, Math.PI + s * 0.62), 0.32) * G(y - 1.37, 0.06);          // scapole
+    d += 0.010 * G(angDiff(phi, Math.PI + s * 1.15), 0.35) * G(y - 1.26, 0.09);          // dorsali
+    d += 0.007 * G(angDiff(phi, Math.PI + s * 0.2), 0.12) * G(y - 1.08, 0.08);           // erettori lombari
+    d += 0.030 * G(angDiff(phi, Math.PI + s * 0.55), 0.42) * G(y - 0.905, 0.06);         // glutei
+  }
+  d -= 0.004 * G(phi, 0.07) * G(y - 1.33, 0.08);                                          // sterno
+  d += 0.005 * G(phi, 0.42) * G(y - 1.11, 0.1);                                           // ventre addominale
+  d -= 0.0045 * G(phi, 0.035) * G(y - 1.11, 0.12);                                        // linea alba
+  for (const yk of [1.068, 1.142, 1.21]) d -= 0.0032 * G(phi, 0.42) * G(y - yk, 0.009);   // inscrizioni tendinee
+  d -= 0.007 * G(angDiff(phi, Math.PI), 0.07) * G(y - 1.2, 0.26);                         // solco della colonna
+  d += 0.012 * G(angDiff(phi, Math.PI), 0.95) * G(y - 1.46, 0.035);                       // trapezi
+  d += 0.034 * Math.pow(Math.sin(phi), 2) * G(y - 1.468, 0.032);                           // linea spalle / trapezi
+  // il busto è schiacciato in profondità (TORSO_DEPTH): i rilievi davanti/dietro vanno amplificati
+  return d / (TORSO_DEPTH + (1 - TORSO_DEPTH) * Math.abs(Math.sin(phi)));
+}
+/* testa: sfera deformata (cranio, mascella, naso, arcate, orbite, zigomi, labbra, orecchie) */
+function headGeometry() {
+  const g = new THREE.SphereGeometry(0.1, 72, 56), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const r = Math.hypot(p.getX(i), p.getY(i), p.getZ(i)) || 1;
+    const nx = p.getX(i) / r, ny = p.getY(i) / r, nz = p.getZ(i) / r, fz = Math.max(nz, 0), ax = Math.abs(nx);
+    let off = 0;
+    off += 0.045 * G(nx, 0.3) * G(ny + 0.78, 0.17) * fz;                    // mento
+    off += 0.27 * G(nx, 0.1) * G(ny + 0.13, 0.2) * Math.pow(fz, 6);           // naso
+    off += 0.075 * G(ax - 0.3, 0.22) * G(ny - 0.22, 0.07) * fz;               // arcate sopracciliari
+    off -= 0.1 * G(ax - 0.31, 0.12) * G(ny - 0.08, 0.075) * fz;               // orbite
+    off += 0.045 * G(ax - 0.56, 0.15) * G(ny + 0.12, 0.12) * fz;              // zigomi
+    off += 0.05 * G(nx, 0.2) * G(ny + 0.46, 0.055) * Math.pow(fz, 3);         // labbra
+    off -= 0.025 * G(nx, 0.22) * G(ny + 0.53, 0.025) * Math.pow(fz, 3);       // rima labiale
+    off += 0.05 * G(ax - 0.72, 0.2) * G(ny + 0.55, 0.14) * smoothstep(-0.4, 0.2, nz); // angolo della mandibola
+    off += 0.055 * G(ax - 0.98, 0.07) * G(ny + 0.04, 0.17) * G(nz + 0.05, 0.2); // orecchie
+    off += 0.05 * G(ny - 0.05, 0.4) * Math.max(-nz, 0);                       // nuca
+    const jaw = smoothstep(-0.1, -0.9, ny) * 0.65;                           // mascella più stretta
+    const R = 0.1 * (1 + off);
+    const face = smoothstep(0, -1, ny) * Math.pow(fz, 1.5);                    // viso più lungo del cranio
+    const occ = smoothstep(-0.3, -1, ny) * Math.max(-nz, 0);                   // base del cranio più alta
+    p.setXYZ(i, nx * R * 0.86 * (1 - 0.2 * jaw), (ny * 1.12 - 0.12 * face + 0.1 * occ) * R, nz * R * 0.98 * (1 - 0.06 * jaw));
+  }
+  return smoothBody(g);
+}
 
-    /* ---------- vista ---------- */
-    function wrap(a) { a = a % TAU; return a < 0 ? a + TAU : a; }
-    function goTo(target, dur) {
-      var d = wrap(target - yaw); if (d > Math.PI) d -= TAU;
-      tween = { from: yaw, to: yaw + d, t0: performance.now(), dur: reduced ? 1 : (dur || 1000) };
-      vel = 0; kick();
+/* Arto continuo (spalla→gomito→polso, anca→ginocchio→caviglia): un unico tubo
+   morbido lungo una curva, senza le "sfere" che si vedrebbero alle articolazioni.
+   radius(k, u): raggio nel tratto k (0 o 1) alla posizione u (0..1) del tratto. */
+function tubeLimb(pts, radius, rings = 72, radial = 40) {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+  const L1 = pts[0].distanceTo(pts[1]), L2 = pts[1].distanceTo(pts[2]), uj = L1 / (L1 + L2);
+  const F = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(), Z = new THREE.Vector3();
+  const rAt = (u) => {
+    const r0 = u < uj ? radius(0, u / uj) : radius(1, (u - uj) / (1 - uj));
+    const bl = G((u - uj) / 0.06, 1);                            // raccordo morbido al gomito/ginocchio
+    return r0 * (1 - bl) + (radius(0, 1) + radius(1, 0)) * 0.5 * bl;
+  };
+  const ringsData = [];
+  const frame = (u) => {
+    const P = curve.getPointAt(u), T = curve.getTangentAt(u).normalize();
+    const ref = Math.abs(T.dot(F)) > 0.95 ? UP : F;
+    X.crossVectors(T, ref).normalize(); Z.crossVectors(X, T).normalize();
+    return { P, T, X: X.clone(), Z: Z.clone() };
+  };
+  // calotta iniziale, corpo, calotta finale
+  const f0 = frame(0), f1 = frame(1), capN = 8;
+  for (let k = capN; k >= 1; k--) { const a = (k / capN) * Math.PI / 2, r = rAt(0); ringsData.push({ f: f0, r: r * Math.cos(a), off: -r * Math.sin(a) }); }
+  for (let i = 0; i <= rings; i++) { const u = i / rings; ringsData.push({ f: frame(u), r: rAt(u), off: 0 }); }
+  for (let k = 1; k <= capN; k++) { const a = (k / capN) * Math.PI / 2, r = rAt(1); ringsData.push({ f: f1, r: r * Math.cos(a), off: r * Math.sin(a) }); }
+  const pos = [], idx = [];
+  ringsData.forEach((rd) => {
+    for (let j = 0; j < radial; j++) {
+      const phi = j / radial * Math.PI * 2, s = Math.sin(phi), c = Math.cos(phi);
+      pos.push(
+        rd.f.P.x + rd.f.T.x * rd.off + (rd.f.X.x * s + rd.f.Z.x * c) * rd.r,
+        rd.f.P.y + rd.f.T.y * rd.off + (rd.f.X.y * s + rd.f.Z.y * c) * rd.r,
+        rd.f.P.z + rd.f.T.z * rd.off + (rd.f.X.z * s + rd.f.Z.z * c) * rd.r);
     }
-    function view(kind) {
-      if (kind === 'reset') { setHover(null); goTo(0, 1100); return; }
-      goTo(kind === 'back' ? Math.PI : 0, 1000);
-    }
-    var lastDeg = -1, lastSide = '';
-    function viewHud() {
-      var deg = Math.round(wrap(-yaw) * 180 / Math.PI) % 360;
-      var side = (deg <= 55 || deg >= 305) ? 'front' : (deg >= 125 && deg <= 235) ? 'back' : 'side';
-      if (deg !== lastDeg || side !== lastSide) { lastDeg = deg; lastSide = side; UI.onViewChange({ deg: deg, side: side }); }
-    }
+  });
+  for (let i = 0; i < ringsData.length - 1; i++) for (let j = 0; j < radial; j++) {
+    const a = i * radial + j, b = i * radial + (j + 1) % radial, c = a + radial, d = b + radial;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return smoothBody(g);
+}
+const specR = (o) => (u) => THREE.MathUtils.lerp(o.rA, o.rB, u) + (o.bulge || 0) * Math.exp(-Math.pow((u - (o.peak || 0.5)) / (o.width || 0.3), 2));
 
-    /* ---------- etichette ---------- */
-    function setHover(id, x, y) {
-      if (id && x != null) hoverXY = { x: x, y: y };
-      if (id === hover) return;
-      hover = id;
+/* Pre-passaggio di profondità: le superfici interne del corpo (parti sovrapposte,
+   retro della figura) non si vedono più in trasparenza; resta il vetro esterno. */
+function addDepthPrepass(meshes) {
+  const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
+  meshes.forEach((m) => {
+    const d = new THREE.Mesh(m.geometry, depthMat);
+    d.position.copy(m.position); d.quaternion.copy(m.quaternion); d.scale.copy(m.scale);
+    d.renderOrder = 0; d.raycast = () => {};
+    m.parent.add(d);
+  });
+}
+
+function buildProceduralHuman(bodyMat) {
+  const group = new THREE.Group();
+  group.name = 'LeverHologramHuman';
+  const bodyMeshes = [], zones = [];
+  const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
+  const FRONT = new THREE.Vector3(0, 0, 1);
+
+  const addBody = (geo, pos, quat, scale, parent) => {
+    const m = new THREE.Mesh(geo, bodyMat);
+    if (pos) m.position.copy(pos);
+    if (quat) m.quaternion.copy(quat);
+    if (scale) m.scale.copy(scale);
+    m.renderOrder = 1;
+    (parent || group).add(m); bodyMeshes.push(m);
+    return m;
+  };
+  const addZone = (muscle, geo, o) => {
+    const m = new THREE.Mesh(geo, createZoneMaterial(o.edge ? o.edge[0] : 1, o.edge ? o.edge[1] : 1, o.round == null ? 0.4 : o.round));
+    if (o.pos) m.position.copy(o.pos);
+    if (o.quat) m.quaternion.copy(o.quat);
+    if (o.rot) m.rotation.copy(o.rot);
+    if (o.scale) m.scale.copy(o.scale);
+    m.renderOrder = 3;
+    m.userData.muscle = muscle;
+    m.userData.anchor = o.anchor.clone();
+    m.userData.normal = o.normal.clone().normalize();
+    group.add(m); zones.push(m);
+    return m;
+  };
+  /* Orienta un arto da a verso b mantenendo il suo "fronte" (phi = 0) verso +Z */
+  const seg = (a, b, ref = FRONT) => {
+    const y = new THREE.Vector3().subVectors(b, a);
+    const L = y.length();
+    y.normalize();
+    const r = Math.abs(y.dot(ref)) > 0.95 ? UP : ref;
+    const x = new THREE.Vector3().crossVectors(y, r).normalize();
+    const z = new THREE.Vector3().crossVectors(x, y).normalize();
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    return { L, a: a.clone(), q };
+  };
+  const limbPoint = (s, t, r, phi) => new THREE.Vector3(Math.sin(phi) * r, t * s.L, Math.cos(phi) * r).applyQuaternion(s.q).add(s.a);
+  const limbNormal = (s, phi) => new THREE.Vector3(Math.sin(phi), 0, Math.cos(phi)).applyQuaternion(s.q);
+  const limb = (L, o) => smoothBody(limbGeometry(L, { radial: 36, steps: 26, ...o }));
+
+  /* --- Busto --- */
+  const profile = new THREE.SplineCurve(TORSO_PROFILE.map(([r, y]) => new THREE.Vector2(r, y)))
+    .getPoints(110).map(p => new THREE.Vector2(Math.max(0, p.x), p.y));
+  profile[0].x = 0; profile[profile.length - 1].x = 0;
+  const torsoGeo = new THREE.LatheGeometry(profile, 96);
+  displaceRadial(torsoGeo, torsoSculpt);
+  torsoGeo.scale(1, 1, TORSO_DEPTH);
+  addBody(smoothBody(torsoGeo));
+
+  const torsoR = (y) => {
+    for (let i = 0; i < profile.length - 1; i++) {
+      const p = profile[i], q = profile[i + 1];
+      if (y >= Math.min(p.y, q.y) && y <= Math.max(p.y, q.y)) {
+        const t = (q.y - p.y) === 0 ? 0 : (y - p.y) / (q.y - p.y);
+        return THREE.MathUtils.lerp(p.x, q.x, t);
+      }
+    }
+    return 0;
+  };
+  /* piastra muscolare sul busto: per ogni quota t (0..1) range(t) dà l'arco [a, b]
+     di angoli coperto, così la piastra prende la forma del muscolo */
+  const shapedPatch = (y0, y1, range, add = 0.0075, U = 30, Vn = 20) => {
+    const pos = [], uv = [], idx = [];
+    for (let j = 0; j <= Vn; j++) {
+      const t = j / Vn, y = THREE.MathUtils.lerp(y0, y1, t), ab = range(t);
+      for (let i = 0; i <= U; i++) {
+        const u = i / U, phi = THREE.MathUtils.lerp(ab[0], ab[1], u);
+        const r = torsoR(y) + torsoSculpt(phi, y) + add;   // stessa superficie del busto, appena sopra
+        pos.push(Math.sin(phi) * r, y, Math.cos(phi) * r * TORSO_DEPTH);
+        uv.push(u, t);
+      }
+    }
+    for (let j = 0; j < Vn; j++) for (let i = 0; i < U; i++) {
+      const a = j * (U + 1) + i, b = a + 1, c = a + U + 1, d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    // le normali devono puntare verso l'esterno del corpo
+    const n = g.attributes.normal, p = g.attributes.position, mid = Math.floor(n.count / 2);
+    if (n.getX(mid) * p.getX(mid) + n.getZ(mid) * p.getZ(mid) < 0) {
+      for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
+    }
+    return g;
+  };
+  const torsoAnchor = (y, phi, extra = 0.014) => {
+    const r = torsoR(y) + extra;
+    return {
+      anchor: V(Math.sin(phi) * r, y, Math.cos(phi) * r * TORSO_DEPTH),
+      normal: V(Math.sin(phi), 0, Math.cos(phi) / TORSO_DEPTH)
+    };
+  };
+  const mirror = (s, ab) => (s > 0 ? ab : [-ab[1], -ab[0]]);
+  const back = (s, ab) => (s > 0 ? [Math.PI + ab[0], Math.PI + ab[1]] : [Math.PI - ab[1], Math.PI - ab[0]]);
+  const lerp = THREE.MathUtils.lerp;
+
+  /* trapezi: rombo dal centro della schiena verso spalle e collo */
+  addZone('dorso', shapedPatch(1.26, 1.505, (t) => {
+    const w = t < 0.65 ? lerp(0.1, 0.95, t / 0.65) : lerp(0.95, 0.38, (t - 0.65) / 0.35);
+    return [Math.PI - w, Math.PI + w];
+  }), torsoAnchor(1.4, Math.PI, 0.03));
+
+  for (const s of [1, -1]) {
+    /* pettorali: più larghi in alto verso la spalla, bordo inferiore arrotondato */
+    addZone('petto', shapedPatch(1.245, 1.43, (t) => mirror(s, [lerp(0.16, 0.07, t), lerp(0.78, 1.2, smoothstep(0, 1, t))])),
+      torsoAnchor(1.33, s * 0.55, 0.03));
+    /* addominali "a tartaruga": tre file di piastre per lato */
+    [[1.0, 1.061, 0.34], [1.075, 1.136, 0.39], [1.15, 1.205, 0.4]].forEach((rw) => {
+      addZone('addome', shapedPatch(rw[0], rw[1], () => mirror(s, [0.045, rw[2]]), 0.008, 14, 8), { ...torsoAnchor((rw[0] + rw[1]) / 2, s * 0.2, 0.02), round: 0.5 });
+    });
+    /* obliqui */
+    addZone('addome', shapedPatch(0.99, 1.2, (t) => mirror(s, [0.5, lerp(0.95, 1.18, t)]), 0.0075, 14, 14), torsoAnchor(1.1, s * 0.8, 0.02));
+    /* gran dorsali: a "V", larghi sotto l'ascella e stretti verso la vita */
+    addZone('dorso', shapedPatch(1.03, 1.41, (t) => back(s, [lerp(0.12, 0.6, t), lerp(0.62, 1.55, Math.pow(t, 0.8))])),
+      torsoAnchor(1.25, Math.PI + s * 0.95, 0.025));
+    /* glutei: forma arrotondata */
+    addZone('glutei', shapedPatch(0.835, 0.998, (t) => back(s, [0.06, 0.06 + 1.05 * Math.sqrt(Math.max(0.08, 1 - Math.pow(2 * t - 1, 2)))]), 0.008),
+      { ...torsoAnchor(0.91, Math.PI + s * 0.55, 0.045), round: 0.6 });
+
+    /* --- Clavicole --- */
+    const cl = seg(V(s * 0.03, 1.466, 0.078), V(s * 0.165, 1.462, 0.042));
+    addBody(limb(cl.L, { rA: 0.0075, rB: 0.009, radial: 14, steps: 10 }), cl.a, cl.q);
+
+    /* --- Spalle --- */
+    const S = V(s * 0.205, 1.425, 0);
+    addBody(smoothBody(new THREE.SphereGeometry(0.066, 40, 26)), S);
+    addZone('spalle', new THREE.SphereGeometry(0.075, 40, 22, 0, Math.PI * 2, 0, 1.85), {
+      pos: S, rot: new THREE.Euler(0, 0, -s * 0.5), scale: V(1, 1.06, 1.12), edge: [0, 1], round: 0,
+      anchor: V(s * 0.262, 1.462, 0.03), normal: V(s * 0.55, 0.35, 0.75)
+    });
+
+    /* --- Braccia --- */
+    const E = V(s * 0.262, 1.145, -0.012), W = V(s * 0.298, 0.885, 0.018), Hd = V(s * 0.312, 0.772, 0.03);
+    const ua = seg(S, E);
+    const uaSpec = { rA: 0.05, rB: 0.041, bulge: 0.009, peak: 0.45, width: 0.3 };
+    const faSpec = { rA: 0.045, rB: 0.03, bulge: 0.008, peak: 0.25, width: 0.3 };
+    const rUa = specR(uaSpec), rFa = specR(faSpec);
+    addBody(tubeLimb([S, E, W], (k, u) => (k === 0 ? rUa(u) : rFa(u))));
+    addZone('bicipiti', limbGeometry(ua.L, { ...uaSpec, t0: 0.22, t1: 0.88, caps: false, add: 0.006, phiStart: -1.05, phiLength: 2.1, radial: 36 }),
+      { pos: ua.a, quat: ua.q, round: 0.85, anchor: limbPoint(ua, 0.55, 0.062, 0), normal: limbNormal(ua, 0) });
+    addZone('tricipiti', limbGeometry(ua.L, { ...uaSpec, t0: 0.14, t1: 0.86, caps: false, add: 0.006, phiStart: Math.PI - 1.2, phiLength: 2.4, radial: 36 }),
+      { pos: ua.a, quat: ua.q, round: 0.85, anchor: limbPoint(ua, 0.5, 0.062, Math.PI), normal: limbNormal(ua, Math.PI) });
+
+    /* --- Mano: palmo, quattro dita e pollice (palmo in avanti, pollice all'esterno) --- */
+    const hs = seg(W, Hd), hand = new THREE.Group();
+    hand.position.copy(W); hand.quaternion.copy(hs.q); group.add(hand);
+    const lat = -s;  // in coordinate della mano l'asse x locale punta verso l'interno: il pollice va a -s
+    addBody(limb(0.085, { rA: 0.025, rB: 0.029, radial: 24, steps: 12 }), V(0, 0, 0), null, V(1.3, 1, 0.48), hand);
+    [[0.019, 0.068, 0.0078], [0.0064, 0.076, 0.0081], [-0.0064, 0.071, 0.0076], [-0.019, 0.057, 0.0067]].forEach((f) => {
+      const a = V(lat * f[0], 0.08, 0.002), b = V(lat * f[0] * 1.12, 0.08 + f[1] * 0.97, 0.014);
+      const fs = seg(a, b);
+      addBody(limb(fs.L, { rA: f[2], rB: f[2] * 0.8, radial: 12, steps: 8 }), fs.a, fs.q, null, hand);
+    });
+    const th1 = seg(V(lat * 0.024, 0.016, 0.006), V(lat * 0.046, 0.07, 0.022));
+    addBody(limb(th1.L, { rA: 0.0098, rB: 0.0082, radial: 12, steps: 8 }), th1.a, th1.q, null, hand);
+
+    /* --- Gambe --- */
+    const Hp = V(s * 0.095, 0.93, 0), K = V(s * 0.103, 0.505, 0.012), A = V(s * 0.11, 0.09, -0.012);
+    const th = seg(Hp, K);
+    const thSpec = { rA: 0.088, rB: 0.053, bulge: 0.011, peak: 0.32, width: 0.32 };
+    const shSpec = { rA: 0.054, rB: 0.032, bulge: 0.017, peak: 0.27, width: 0.22 };
+    const rTh = specR(thSpec), rSh = specR(shSpec);
+    addBody(tubeLimb([Hp, K, A], (k, u) => (k === 0 ? rTh(u) : rSh(u)), 88, 44));
+    const med = limbNormal(th, Math.PI / 2).x * s < 0 ? Math.PI / 2 : -Math.PI / 2;
+    const sg = Math.sign(med);
+    // quadricipiti: fronte + lato esterno; adduttori: interno coscia; femorali: retro
+    addZone('quadricipiti', limbGeometry(th.L, { ...thSpec, t0: 0.12, t1: 0.9, caps: false, add: 0.007,
+      phiStart: sg > 0 ? -1.5 : -0.45, phiLength: 1.95, radial: 36 }),
+      { pos: th.a, quat: th.q, round: 0.7, anchor: limbPoint(th, 0.45, 0.1, -sg * 0.25), normal: limbNormal(th, -sg * 0.25) });
+    addZone('adduttori', limbGeometry(th.L, { ...thSpec, t0: 0.05, t1: 0.66, caps: false, add: 0.008,
+      phiStart: sg > 0 ? 0.5 : -1.98, phiLength: 1.48, radial: 28 }),
+      { pos: th.a, quat: th.q, round: 0.75, anchor: limbPoint(th, 0.34, 0.1, sg * 0.85), normal: limbNormal(th, sg * 0.75) });
+    addZone('femorali', limbGeometry(th.L, { ...thSpec, t0: 0.2, t1: 0.88, caps: false, add: 0.007, phiStart: Math.PI - 1.15, phiLength: 2.3, radial: 36 }),
+      { pos: th.a, quat: th.q, round: 0.75, anchor: limbPoint(th, 0.55, 0.09, Math.PI), normal: limbNormal(th, Math.PI) });
+
+    const sh = seg(K, A);
+    addZone('polpacci', limbGeometry(sh.L, { ...shSpec, t0: 0.06, t1: 0.64, caps: false, add: 0.007, phiStart: Math.PI - 2.3, phiLength: 4.6, radial: 40 }),
+      { pos: sh.a, quat: sh.q, round: 0.8, anchor: limbPoint(sh, 0.3, 0.078, Math.PI), normal: limbNormal(sh, Math.PI) });
+
+    /* piede */
+    const ft = seg(V(s * 0.11, 0.05, -0.035), V(s * 0.125, 0.028, 0.15), UP);
+    addBody(limb(ft.L, { rA: 0.038, rB: 0.03, radial: 28, steps: 14 }), ft.a, ft.q, V(1.2, 1, 0.6));
+  }
+
+  /* --- Collo e testa --- */
+  const nk = seg(V(0, 1.45, -0.012), V(0, 1.62, 0.006));
+  addBody(limb(nk.L, { rA: 0.072, rB: 0.053, bulge: -0.004, peak: 0.6, radial: 36, steps: 14 }), nk.a, nk.q, V(1, 1, 0.9));
+  addBody(headGeometry(), V(0, 1.698, 0.012));
+
+  return { group, bodyMeshes, zones };
+}
+
+/* =====================================================================
+   SOSTITUZIONE CON UN MODELLO ANATOMICO ESTERNO (.glb)
+   ---------------------------------------------------------------------
+   1. Esporta il modello (es. da Blender) in .glb, rivolto verso +Z
+      (la vista anteriore guarda la telecamera), in posa anatomica statica.
+   2. Rinomina le mesh dei muscoli cliccabili con il prefisso "zone_" +
+      id del distretto, ad es.: zone_petto_L, zone_petto_R, zone_dorso,
+      zone_spalle_L, zone_bicipiti_R, zone_addome, zone_quadricipiti_L,
+      zone_polpacci_R, zone_tricipiti_L, zone_glutei, zone_femorali_R.
+      Tutte le altre mesh diventano "corpo" olografico.
+   3. Carica il file accanto a index.html e imposta in alto:
+      const EXTERNAL_MODEL_URL = "anatomy.glb";
+   La funzione normalizza altezza (1,80 m) e posizione, applica i materiali
+   olografici e restituisce la stessa struttura della figura procedurale.
+   Se il caricamento fallisce, l'app torna automaticamente alla figura procedurale.
+   ===================================================================== */
+async function loadExternalAnatomyModel(url, bodyMat) {
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const root = gltf.scene;
+
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  if (size.y <= 0) throw new Error('Modello vuoto');
+  root.scale.multiplyScalar(1.8 / size.y);
+  root.updateMatrixWorld(true);
+  box.setFromObject(root);
+  const c = box.getCenter(new THREE.Vector3());
+  root.position.x -= c.x; root.position.z -= c.z; root.position.y -= box.min.y;
+
+  const group = new THREE.Group();
+  group.name = 'LeverHologramHuman';
+  group.add(root);
+  group.updateMatrixWorld(true);
+
+  const bodyMeshes = [], zones = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+    const m = o.name.toLowerCase().match(/^zone[_-]([a-z]+)/);
+    if (m && MUSCLE_IDS.includes(m[1])) {
+      o.material = createZoneMaterial(0, 0);
+      o.userData.muscle = m[1];
+      o.renderOrder = 3;
+      zones.push(o);
+    } else {
+      o.material = bodyMat;
+      o.renderOrder = 1;
+      bodyMeshes.push(o);
+    }
+  });
+  zones.forEach((z) => {
+    const center = new THREE.Box3().setFromObject(z).getCenter(new THREE.Vector3());
+    group.worldToLocal(center);
+    const n = new THREE.Vector3(center.x, 0, center.z);
+    if (n.lengthSq() < 1e-6) n.set(0, 0, 1);
+    z.userData.anchor = center;
+    z.userData.normal = n.normalize();
+  });
+  return { group, bodyMeshes, zones };
+}
+
+/* Nuvola di punti sui vertici del corpo (effetto "scansione dati") */
+function buildBodyPointCloud(group, meshes) {
+  group.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const rel = new THREE.Matrix4(), v = new THREE.Vector3();
+  let total = 0;
+  meshes.forEach(m => { total += m.geometry.attributes.position.count; });
+  const stride = Math.max(1, Math.ceil(total / 14000));
+  const seen = new Set(), pos = [], rnd = [];
+  meshes.forEach((m) => {
+    rel.multiplyMatrices(inv, m.matrixWorld);
+    const p = m.geometry.attributes.position;
+    for (let i = 0; i < p.count; i += stride) {
+      v.fromBufferAttribute(p, i).applyMatrix4(rel);
+      const key = `${Math.round(v.x * 400)},${Math.round(v.y * 400)},${Math.round(v.z * 400)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (seen.size % 2) continue; // densità dimezzata
+      pos.push(v.x, v.y, v.z); rnd.push(Math.random());
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aRand', new THREE.Float32BufferAttribute(rnd, 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED.uTime, uPR: SHARED.uPR, uColor: { value: ICE } },
+    vertexShader: POINTS_VS, fragmentShader: POINTS_FS,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const pts = new THREE.Points(g, mat);
+  pts.renderOrder = 2;
+  return pts;
+}
+
+/* Base olografica, colonna di luce e particelle */
+function buildEnvironment() {
+  const group = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.86, 128), new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED.uTime, uColor: { value: COBALT }, uIce: { value: ICE } },
+    vertexShader: DISC_VS, fragmentShader: DISC_FS, ...holoMatOpts
+  }));
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.001;
+  group.add(disc);
+
+  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.6, 2.1, 64, 1, true), new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED.uTime, uColor: { value: COBALT } },
+    vertexShader: COLUMN_VS, fragmentShader: COLUMN_FS, ...holoMatOpts
+  }));
+  column.position.y = 1.05;
+  group.add(column);
+
+  const N = 160, seeds = new Float32Array(N * 4);
+  for (let i = 0; i < N; i++) {
+    const a = Math.random() * Math.PI * 2, r = 0.2 + Math.random() * 0.65;
+    seeds.set([Math.cos(a) * r, Math.sin(a) * r, Math.random() * 2.2, 0.03 + Math.random() * 0.07], i * 4);
+  }
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  pg.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+  const particles = new THREE.Points(pg, new THREE.ShaderMaterial({
+    uniforms: { uTime: SHARED.uTime, uPR: SHARED.uPR, uColor: { value: ICE } },
+    vertexShader: PARTICLE_VS, fragmentShader: PARTICLE_FS,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  particles.frustumCulled = false;
+  group.add(particles);
+  return group;
+}
+
+
+/* =====================================================================
+   INIZIALIZZAZIONE SCENA, INTERAZIONE, ANIMAZIONI
+   ===================================================================== */
+async function initHologram() {
+  const stage = document.getElementById('stage');
+  const host = document.getElementById('canvasHost');
+  const labelEl = document.getElementById('holoLabel');
+  const pinEl = document.getElementById('holoPin');
+  const coarse = matchMedia('(hover: none), (pointer: coarse)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  let dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.75 : 2);
+  const setPR = () => { renderer.setPixelRatio(dpr); SHARED.uPR.value = dpr; };
+  setPR();
+  renderer.setClearColor(0x000000, 0);
+  const canvas = renderer.domElement;
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', 'Ologramma anatomico: trascina per ruotare, tocca un muscolo per vedere gli esercizi');
+  host.appendChild(canvas);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 60);
+  camera.position.set(0, 1.1, 4);
+
+  /* Modello: .glb esterno (se configurato) oppure figura procedurale */
+  const bodyMat = createBodyMaterial();
+  let model = null;
+  const extUrl = (typeof EXTERNAL_MODEL_URL === 'string') ? EXTERNAL_MODEL_URL.trim() : '';
+  if (extUrl) {
+    try { model = await loadExternalAnatomyModel(extUrl, bodyMat); }
+    catch (e) { console.warn('[Lever] Modello .glb non caricato, uso la figura procedurale.', e); }
+  }
+  if (!model) model = buildProceduralHuman(bodyMat);
+  scene.add(model.group);
+  addDepthPrepass(model.bodyMeshes);
+  model.group.add(buildBodyPointCloud(model.group, model.bodyMeshes));
+  scene.add(buildEnvironment());
+
+  const zonesByMuscle = {};
+  model.zones.forEach(z => { (zonesByMuscle[z.userData.muscle] = zonesByMuscle[z.userData.muscle] || []).push(z); });
+  const pickables = [...model.zones, ...model.bodyMeshes];
+
+  /* Controlli: solo rotazione, niente zoom/pan (la rotella e lo scroll restano alla pagina) */
+  const controls = new OrbitControls(camera, canvas);
+  controls.target.copy(TARGET);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enableZoom = false;
+  controls.enablePan = false;
+  controls.rotateSpeed = coarse ? 0.9 : 0.7;
+  controls.minPolarAngle = 1.15;
+  controls.maxPolarAngle = 1.72;
+  canvas.style.touchAction = 'pan-y'; // iPhone: swipe verticale = scroll pagina, orizzontale = rotazione
+
+  /* ---------- Resize & inquadratura ---------- */
+  let hostW = 1, hostH = 1, fitDist = 4, tween = null, fitK = 1, shiftY = 0;
+  const drawerEl = document.getElementById('drawer');
+  const fitDistance = () => {
+    const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    return Math.max(1.03 / t, 0.56 / (t * camera.aspect));
+  };
+  function resize() {
+    hostW = Math.max(1, host.clientWidth);
+    hostH = Math.max(1, host.clientHeight);
+    renderer.setSize(hostW, hostH, false);
+    camera.aspect = hostW / hostH;
+    camera.updateProjectionMatrix();
+    fitDist = fitDistance();
+    if (tween) { tween.to.r = fitDist; }
+    else {
+      const off = camera.position.clone().sub(controls.target);
+      if (off.lengthSq() < 1e-6) off.set(0, 0, 1);
+      camera.position.copy(controls.target).add(off.setLength(fitDist));
+    }
+    controls.minDistance = controls.maxDistance = fitDist / fitK;
+    ensureLoop();
+  }
+  /* Su mobile il pannello esercizi copre la parte bassa dello schermo: la figura
+     si rimpicciolisce e sale nella parte ancora visibile (camera più lontana e più bassa). */
+  function sheetFit(dt) {
+    let vb = hostH;
+    if (drawerEl && drawerEl.classList.contains('open') && window.innerWidth <= 1023) {
+      const sr = host.getBoundingClientRect(), dr = drawerEl.getBoundingClientRect();
+      vb = Math.max(hostH * 0.3, Math.min(hostH, dr.top - sr.top - 8));
+    }
+    const k = 1 - Math.exp(-dt * 6);
+    fitK += (Math.min(1, Math.max(0.42, vb / hostH)) - fitK) * k;
+    const D = fitDist / fitK;
+    const wpp = 2 * D * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / hostH;
+    shiftY += ((hostH - vb) / 2 * wpp - shiftY) * k;
+    const ty = TARGET.y - shiftY, dy = ty - controls.target.y;
+    if (Math.abs(dy) > 1e-6) { controls.target.y = ty; camera.position.y += dy; }
+    if (Math.abs(controls.maxDistance - D) > 1e-5) {
+      controls.minDistance = controls.maxDistance = D;
+      if (tween) tween.to.r = D;
+      else camera.position.copy(controls.target).add(camera.position.clone().sub(controls.target).setLength(D));
+    }
+  }
+
+  /* ---------- Animazioni di camera (smooth easing) ---------- */
+  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const lerp = THREE.MathUtils.lerp;
+  const sph = new THREE.Spherical();
+  function placeCamera(r, phi, theta) {
+    sph.set(r, phi, theta);
+    camera.position.setFromSpherical(sph).add(controls.target);
+    camera.lookAt(controls.target);
+  }
+  function startTween(theta, phi, r, dur = 1000) {
+    controls.enableDamping = false; controls.update(); controls.enableDamping = true; // azzera l'inerzia residua
+    const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    let d = theta - from.theta;
+    d = Math.atan2(Math.sin(d), Math.cos(d)); // percorso più breve
+    tween = {
+      t0: performance.now(), dur: reduced ? 1 : dur,
+      from: { theta: from.theta, phi: from.phi, r: from.radius },
+      to: { theta: from.theta + d, phi, r }
+    };
+    controls.enabled = false;
+    ensureLoop();
+  }
+  function stepTween(now) {
+    const p = Math.min(1, Math.max(0, (now - tween.t0) / tween.dur));
+    const e = easeInOutCubic(p);
+    placeCamera(lerp(tween.from.r, tween.to.r, e), lerp(tween.from.phi, tween.to.phi, e), lerp(tween.from.theta, tween.to.theta, e));
+    if (p >= 1) { tween = null; controls.enabled = true; controls.update(); }
+  }
+  function view(kind) {
+    if (kind === 'reset') setHover(null);
+    startTween(kind === 'back' ? Math.PI : 0, DEFAULT_PHI, fitDist / fitK, kind === 'reset' ? 1200 : 1000);
+  }
+
+  /* ---------- Raycasting sui distretti ---------- */
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const _n = new THREE.Vector3(), _n2 = new THREE.Vector3();
+  function facesCamera(h) {
+    const nA = h.object.geometry.attributes.normal;
+    if (!nA || !h.face) return true;
+    _n.fromBufferAttribute(nA, h.face.a)
+      .add(_n2.fromBufferAttribute(nA, h.face.b))
+      .add(_n2.fromBufferAttribute(nA, h.face.c))
+      .transformDirection(h.object.matrixWorld);
+    return _n.dot(raycaster.ray.direction) < 0.05;
+  }
+  function pick(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects(pickables, false);
+    for (const h of hits) {
+      if (!facesCamera(h)) continue;               // ignora superfici rivolte altrove
+      if (h.object.userData.muscle) return { id: h.object.userData.muscle, point: h.point.clone() };
+      return null;                                  // il corpo copre: nessun distretto
+    }
+    return null;
+  }
+
+  /* ---------- Hover / etichette ---------- */
+  const pointer = { x: 0, y: 0, type: 'mouse', inside: false, down: null };
+  const hover = { id: null, local: new THREE.Vector3(), timer: 0 };
+  let needsPick = false;
+  const labelName = labelEl.querySelector('.name'), labelMeta = labelEl.querySelector('.meta');
+  const pinName = pinEl.querySelector('.name');
+
+  function setHover(hit) {
+    const id = hit ? hit.id : null;
+    if (hit) { hover.local.copy(hit.point); model.group.worldToLocal(hover.local); }
+    if (id !== hover.id) {
+      hover.id = id;
       if (id) {
-        var info = UI.labelFor(id);
+        const info = UI.labelFor(id);
         labelName.textContent = info.label;
-        labelMeta.textContent = info.count != null ? info.side + ' · ' + info.count + ' ' + (info.count === 1 ? 'esercizio' : 'esercizi') : info.side;
+        labelMeta.textContent = info.count != null ? `${info.side} · ${info.count} ${info.count === 1 ? 'esercizio' : 'esercizi'}` : info.side;
       }
       labelEl.classList.toggle('show', !!id);
-      stage.classList.toggle('on-muscle', !!id);
-      kick();
+      ensureLoop();
     }
-    function placeLabels() {
-      if (hover && hoverXY) labelEl.style.transform = 'translate3d(' + hoverXY.x.toFixed(1) + 'px,' + hoverXY.y.toFixed(1) + 'px,0)';
-      var show = false;
-      if (selected.length === 1 && selected[0] !== hover && frameN % 3 === 0) {
-        var c = H.muscleCenter(MAP[selected[0]][0]);
-        if (c) {
-          pinEl.style.transform = 'translate3d(' + c.x.toFixed(1) + 'px,' + c.y.toFixed(1) + 'px,0)';
-          if (pinEl.dataset.id !== selected[0]) { pinEl.dataset.id = selected[0]; pinName.textContent = UI.labelFor(selected[0]).label; }
-          show = true;
-        }
-        pinEl.classList.toggle('show', show);
-      } else if (selected.length !== 1 || selected[0] === hover) {
-        pinEl.classList.remove('show');
-      }
-    }
-
-    function pick(x, y, rad) {
-      var slot = H.pickAt(x, y, rad);
-      return slot > 0 && BY_SLOT[slot] ? BY_SLOT[slot] : null;
-    }
-    function local(e) { var r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
-
-    /* ---------- interazione: trascina = ruota, tocco = seleziona ----------
-       touch-action: pan-y → su iPhone lo swipe verticale scorre la pagina,
-       quello orizzontale ruota la figura (il browser annulla il nostro gesto
-       con pointercancel quando decide di scorrere). */
-    stage.addEventListener('pointerdown', function (e) {
-      if (e.button != null && e.button > 0) return;
-      var p = local(e);
-      drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, t0: performance.now(), lt: performance.now(), moved: 0, type: e.pointerType, p: p };
-      tween = null; vel = 0;
-      if (e.pointerType === 'mouse') { try { stage.setPointerCapture(e.pointerId); } catch (x) {} }
-    });
-    stage.addEventListener('pointermove', function (e) {
-      var p = local(e);
-      if (e.pointerType === 'mouse') { ptr.x = p.x; ptr.y = p.y; ptr.on = true; ptr.mouse = true; }
-      if (drag && drag.id === e.pointerId) {
-        var dx = e.clientX - drag.lx, now = performance.now(), dt = Math.max(1, now - drag.lt);
-        drag.moved = Math.max(drag.moved, Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0));
-        if (drag.moved > 6) {
-          if (!stage.classList.contains('dragging')) { stage.classList.add('dragging'); setHover(null); }
-          yaw += dx * 0.0085;
-          vel = vel * 0.6 + (dx * 0.0085 / dt * 1000) * 0.4;
-        }
-        drag.lx = e.clientX; drag.lt = now;
-        kick();
-      } else if (e.pointerType === 'mouse') {
-        needsPick = true; kick();
-      }
-    });
-    function endDrag(e, cancelled) {
-      if (!drag || drag.id !== e.pointerId) return;
-      var d = drag; drag = null;
-      stage.classList.remove('dragging');
-      if (!cancelled && d.moved <= 6 && performance.now() - d.t0 < 700) {
-        var p = local(e), id = pick(p.x, p.y, d.type === 'mouse' ? 12 : 22);
-        if (id) {
-          // con il mouse resta l'etichetta al passaggio; su touch basta quella del muscolo selezionato
-          if (d.type === 'mouse') setHover(id, p.x, p.y); else setHover(null);
-          UI.onZoneClick(id);
-        } else if (d.type !== 'mouse') setHover(null);
-        vel = 0;
-      }
-      if (performance.now() - d.lt > 80) vel = 0;  // trascinamento fermato prima del rilascio
-      kick();
-    }
-    stage.addEventListener('pointerup', function (e) { endDrag(e, false); });
-    stage.addEventListener('pointercancel', function (e) { endDrag(e, true); });
-    stage.addEventListener('pointerleave', function (e) {
-      if (e.pointerType === 'mouse') { ptr.on = false; if (!drag) setHover(null); }
-    });
-    stage.addEventListener('keydown', function (e) {
-      if (e.key === 'ArrowLeft') { goTo(yaw - 0.6, 400); e.preventDefault(); }
-      if (e.key === 'ArrowRight') { goTo(yaw + 0.6, 400); e.preventDefault(); }
-    });
-    stage.tabIndex = 0;
-
-    /* ---------- loop ---------- */
-    var running = false, visible = true, paused = false, last = 0;
-    function kick() {
-      if (running || !visible || paused || document.hidden) return;
-      running = true; last = performance.now();
-      requestAnimationFrame(tick);
-    }
-    function tick(now) {
-      if (!visible || paused || document.hidden) { running = false; return; }
-      var dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now; frameN++;
-
-      if (tween) {
-        var k = Math.min(1, (now - tween.t0) / tween.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
-        yaw = tween.from + (tween.to - tween.from) * e;
-        if (k >= 1) tween = null;
-      } else if (!drag && Math.abs(vel) > 0.0005) {
-        yaw += vel * dt; vel *= Math.exp(-dt * 4.5);
-      }
-
-      if (needsPick && ptr.on && !drag) {
-        needsPick = false;
-        var id = pick(ptr.x, ptr.y, 12);
-        setHover(id, ptr.x, ptr.y);
-      }
-
-      updateRect(1 - Math.exp(-dt * 6));
-      for (var i = 0; i < 12; i++) act[i] = 0;
-      selected.forEach(function (id) { (MAP[id] || []).forEach(function (s) { act[s - 1] = 1; }); });
-      if (hover) MAP[hover].forEach(function (s) { act[s - 1] = Math.max(act[s - 1], 0.7); });
-      ptr.s += ((ptr.on && ptr.mouse && !drag ? 0.6 : 0) - ptr.s) * (1 - Math.exp(-dt * 6));
-
-      H.frame(dt, {
-        yaw: yaw, pitch: 0, rect: rect, act: act, heat: selected.length ? 0.85 : (hover ? 0.35 : 0),
-        overlays: { platform: 1 }, calm: reduced, opacity: 1, flex: 0,
-        dim: (coarse || small) ? 1.3 : 1.18, pointScale: (coarse || small) ? 1.3 : 1.12,
-        ptr: ptr.s > 0.01 ? { x: ptr.x, y: ptr.y, s: ptr.s } : null
-      });
-      placeLabels();
-      viewHud();
-      requestAnimationFrame(tick);
-    }
-
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (es) { visible = es[0].isIntersecting; kick(); }, { threshold: 0.01 }).observe(stage);
-    }
-    document.addEventListener('visibilitychange', kick);
-    if ('ResizeObserver' in window) new ResizeObserver(resize).observe(stage);
-    else window.addEventListener('resize', resize);
-
-    resize();
-    goTo(0, 1900);
-
-    UI.registerHologram({
-      setSelection: function (ids) { selected = (ids || []).filter(function (id) { return !!MAP[id]; }); kick(); },
-      view: view,
-      pause: function (b) { paused = !!b; if (!paused) kick(); }
-    });
+    canvas.style.cursor = id ? 'pointer' : (pointer.down ? 'grabbing' : 'grab');
   }
-})();
+
+  canvas.addEventListener('pointerenter', (e) => { pointer.inside = true; pointer.type = e.pointerType; });
+  canvas.addEventListener('pointerleave', () => { pointer.inside = false; if (pointer.type === 'mouse') setHover(null); });
+  canvas.addEventListener('pointermove', (e) => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.type = e.pointerType;
+    if (e.pointerType === 'mouse') { pointer.inside = true; needsPick = true; ensureLoop(); }
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    pointer.type = e.pointerType;
+    pointer.down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (e.pointerType === 'mouse' && !hover.id) canvas.style.cursor = 'grabbing';
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    const d = pointer.down; pointer.down = null;
+    if (!d) return;
+    const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    if (moved < 7 && performance.now() - d.t < 650) {   // tap/click, non trascinamento
+      const hit = pick(e.clientX, e.clientY);
+      if (hit) {
+        setHover(hit);
+        if (e.pointerType !== 'mouse') { clearTimeout(hover.timer); hover.timer = setTimeout(() => setHover(null), 1500); }
+        UI.onZoneClick(hit.id);
+      } else if (e.pointerType !== 'mouse') {
+        setHover(null);
+      }
+    }
+    if (e.pointerType === 'mouse') { needsPick = true; canvas.style.cursor = hover.id ? 'pointer' : 'grab'; }
+    ensureLoop();
+  });
+  canvas.addEventListener('pointercancel', () => { pointer.down = null; });
+  controls.addEventListener('start', () => { if (pointer.type === 'mouse') setHover(null); });
+  controls.addEventListener('change', () => { if (pointer.inside && pointer.type === 'mouse' && !pointer.down) needsPick = true; });
+
+  let selected = new Set();
+  function updateZones(dt) {
+    const k = 1 - Math.exp(-dt * 10);
+    const any = selected.size > 0;
+    for (const z of model.zones) {
+      const u = z.material.uniforms, id = z.userData.muscle;
+      u.uHover.value += ((id === hover.id ? 1 : 0) - u.uHover.value) * k;
+      u.uActive.value += ((selected.has(id) ? 1 : 0) - u.uActive.value) * k;
+      u.uBase.value += ((any && !selected.has(id) ? 0.4 : 1) - u.uBase.value) * k;
+    }
+    const ud = bodyMat.uniforms.uDim;
+    ud.value += ((any ? 0.75 : 1) - ud.value) * k;
+  }
+
+  const _p = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+  const toScreen = (v) => {
+    _p.copy(v).project(camera);
+    return { x: (_p.x + 1) / 2 * hostW, y: (1 - _p.y) / 2 * hostH };
+  };
+  function updateLabels() {
+    if (hover.id) {
+      _c.copy(hover.local); model.group.localToWorld(_c);
+      const s = toScreen(_c);
+      labelEl.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0)`;
+    }
+    let pinShown = false;
+    if (selected.size === 1) {
+      const id = selected.values().next().value;
+      if (id !== hover.id) {
+        let best = null, bestDot = 0.25;
+        for (const z of (zonesByMuscle[id] || [])) {
+          _c.copy(z.userData.anchor); model.group.localToWorld(_c);
+          _d.copy(camera.position).sub(_c).normalize();
+          const dot = z.userData.normal.dot(_d);
+          if (dot > bestDot) { bestDot = dot; best = z; }
+        }
+        if (best) {
+          _c.copy(best.userData.anchor); model.group.localToWorld(_c);
+          const s = toScreen(_c);
+          pinEl.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0)`;
+          if (pinEl.dataset.id !== id) { pinEl.dataset.id = id; pinName.textContent = UI.labelFor(id).label; }
+          pinShown = true;
+        }
+      }
+    }
+    pinEl.classList.toggle('show', pinShown);
+  }
+
+  let lastDeg = -1, lastSide = '';
+  function updateViewHud() {
+    const az = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+    const deg = ((Math.round(THREE.MathUtils.radToDeg(az)) % 360) + 360) % 360;
+    const side = (deg <= 55 || deg >= 305) ? 'front' : (deg >= 125 && deg <= 235) ? 'back' : 'side';
+    if (deg !== lastDeg || side !== lastSide) { lastDeg = deg; lastSide = side; UI.onViewChange({ deg, side }); }
+  }
+
+  /* ---------- Loop di render (si ferma fuori schermo / con modale aperta) ---------- */
+  let running = false, visible = true, paused = false, last = 0, rafId = 0, perfT = 0, perfN = 0;
+  function ensureLoop() {
+    if (running || !visible || paused || document.hidden) return;
+    running = true;
+    last = performance.now();
+    rafId = requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    if (!visible || paused || document.hidden) { running = false; return; }
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    update(dt, now);
+    renderer.render(scene, camera);
+    perfT += dt; perfN++;
+    if (perfT > 2.5) {                       // qualità adattiva per mantenere ~60fps
+      if (perfT / perfN > 0.024 && dpr > 1.01) { dpr = Math.max(1, dpr - 0.35); setPR(); resize(); }
+      perfT = 0; perfN = 0;
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+  function update(dt, now) {
+    SHARED.uTime.value += dt;
+    if (!reduced) model.group.position.y = Math.sin(SHARED.uTime.value * 0.9) * 0.006;
+    sheetFit(dt);
+    if (tween) stepTween(now); else controls.update();
+    if (needsPick && pointer.inside && pointer.type === 'mouse' && !pointer.down && !tween) {
+      needsPick = false;
+      setHover(pick(pointer.x, pointer.y));
+    }
+    updateZones(dt);
+    updateLabels();
+    updateViewHud();
+  }
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; ensureLoop(); }, { threshold: 0.01 }).observe(stage);
+  }
+  document.addEventListener('visibilitychange', ensureLoop);
+  if ('ResizeObserver' in window) new ResizeObserver(() => resize()).observe(host);
+  else window.addEventListener('resize', resize);
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); cancelAnimationFrame(rafId); running = false; });
+  canvas.addEventListener('webglcontextrestored', () => ensureLoop());
+
+  /* ---------- Avvio: intro animata verso la vista anteriore ---------- */
+  resize();
+  placeCamera(fitDist * 1.3, 1.42, 0.95);
+  controls.update();
+  startTween(0, DEFAULT_PHI, fitDist, 1900);
+  renderer.render(scene, camera);
+
+  UI.registerHologram({
+    setSelection(ids) { selected = new Set((ids || []).filter(id => MUSCLE_IDS.includes(id))); ensureLoop(); },
+    view,
+    pause(b) { paused = !!b; if (!paused) ensureLoop(); }
+  });
+}
+
+await UI.unlocked;
+try {
+  await initHologram();
+} catch (err) {
+  console.error('[Lever] Ologramma non disponibile:', err);
+  UI.hologramFailed();
+}
 </script>
 </body>
 </html>
