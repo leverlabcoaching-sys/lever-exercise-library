@@ -2669,8 +2669,10 @@ const BODY_FS = /* glsl */`
     float line = 1.0 - smoothstep(0.0, fwidth(y) * 1.2, g);
     float scanY = mod(uTime * 0.32, 2.6) - 0.3;
     float beam = exp(-pow((vW.y - scanY) * 16.0, 2.0));
-    float a = (0.03 + fres * 0.72 + line * 0.06 + beam * 0.2) * back * uDim;
-    vec3 col = mix(uColor, uIce, clamp(fres * 0.5 + beam * 0.8, 0.0, 1.0)) * (0.85 + fres * 0.9);
+    float lam = max(dot(n * sign(facing + 1e-4), normalize(vec3(-0.45, 0.6, 0.66))), 0.0);
+    float key = pow(lam, 2.0);
+    float a = (0.03 + fres * 0.72 + line * 0.06 + beam * 0.2 + key * 0.16) * back * uDim;
+    vec3 col = mix(uColor, uIce, clamp(fres * 0.5 + beam * 0.8 + key * 0.55, 0.0, 1.0)) * (0.85 + fres * 0.9 + key * 0.35);
     gl_FragColor = vec4(col, a);
   }`;
 
@@ -2880,11 +2882,13 @@ function headGeometry() {
     const nx = p.getX(i) / r, ny = p.getY(i) / r, nz = p.getZ(i) / r, fz = Math.max(nz, 0), ax = Math.abs(nx);
     let off = 0;
     off += 0.045 * G(nx, 0.3) * G(ny + 0.78, 0.17) * fz;                    // mento
-    off += 0.17 * G(nx, 0.12) * G(ny + 0.12, 0.22) * Math.pow(fz, 6);         // naso
-    off += 0.05 * G(ax - 0.32, 0.2) * G(ny - 0.21, 0.08) * fz;                // arcate sopracciliari
-    off -= 0.06 * G(ax - 0.32, 0.13) * G(ny - 0.07, 0.08) * fz;               // orbite
+    off += 0.27 * G(nx, 0.1) * G(ny + 0.13, 0.2) * Math.pow(fz, 6);           // naso
+    off += 0.075 * G(ax - 0.3, 0.22) * G(ny - 0.22, 0.07) * fz;               // arcate sopracciliari
+    off -= 0.1 * G(ax - 0.31, 0.12) * G(ny - 0.08, 0.075) * fz;               // orbite
     off += 0.045 * G(ax - 0.56, 0.15) * G(ny + 0.12, 0.12) * fz;              // zigomi
-    off += 0.035 * G(nx, 0.2) * G(ny + 0.47, 0.06) * Math.pow(fz, 3);         // labbra
+    off += 0.05 * G(nx, 0.2) * G(ny + 0.46, 0.055) * Math.pow(fz, 3);         // labbra
+    off -= 0.025 * G(nx, 0.22) * G(ny + 0.53, 0.025) * Math.pow(fz, 3);       // rima labiale
+    off += 0.05 * G(ax - 0.72, 0.2) * G(ny + 0.55, 0.14) * smoothstep(-0.4, 0.2, nz); // angolo della mandibola
     off += 0.055 * G(ax - 0.98, 0.07) * G(ny + 0.04, 0.17) * G(nz + 0.05, 0.2); // orecchie
     off += 0.05 * G(ny - 0.05, 0.4) * Math.max(-nz, 0);                       // nuca
     const jaw = smoothstep(-0.1, -0.9, ny) * 0.65;                           // mascella più stretta
@@ -3145,9 +3149,9 @@ function buildProceduralHuman(bodyMat) {
   }
 
   /* --- Collo e testa --- */
-  const nk = seg(V(0, 1.46, -0.01), V(0, 1.63, 0.004));
-  addBody(limb(nk.L, { rA: 0.064, rB: 0.054, radial: 36, steps: 14 }), nk.a, nk.q, V(1, 1, 0.92));
-  addBody(headGeometry(), V(0, 1.712, 0.01));
+  const nk = seg(V(0, 1.45, -0.012), V(0, 1.62, 0.006));
+  addBody(limb(nk.L, { rA: 0.072, rB: 0.053, bulge: -0.004, peak: 0.6, radial: 36, steps: 14 }), nk.a, nk.q, V(1, 1, 0.9));
+  addBody(headGeometry(), V(0, 1.698, 0.012));
 
   return { group, bodyMeshes, zones };
 }
