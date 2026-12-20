@@ -15,3 +15,8 @@ Maiuscole e minuscole non contano; puoi tenere più codici validi insieme durant
 ## Collegare il Google Sheet
 Pubblica il foglio "Esercizi" in formato CSV (File → Condividi → Pubblica sul web) e incolla il link in
 `const GOOGLE_SHEET_CSV_URL = "";` in cima a `index.html`.
+
+## Video di prova
+`videos/BIC-01.mp4` è un video di prova ospitato direttamente nel repository. Quando carichi la versione
+definitiva su YouTube, sostituisci `videoUrl` del BIC-01 con il link e cancella la cartella `videos/`.
+GitHub Pages ha un limite di circa 1 GB: per tutti gli esercizi usa YouTube ("Non in elenco").
