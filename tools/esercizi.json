@@ -1,0 +1,302 @@
+{
+"SPA-01": {
+"name": "Shoulder press al macchinario",
+"group": "Spalle"
+},
+"SPA-02": {
+"name": "Alzate laterali con manubri",
+"group": "Spalle"
+},
+"SPA-03": {
+"name": "Alzate laterali singole al cavo con busto inclinato",
+"group": "Spalle"
+},
+"SPA-04": {
+"name": "Military press",
+"group": "Spalle"
+},
+"SPA-05": {
+"name": "Reverse cable fly al cavo alto (angolo scapolare)",
+"group": "Spalle"
+},
+"SPA-06": {
+"name": "Reverse pec deck al macchinario",
+"group": "Spalle"
+},
+"SPA-07": {
+"name": "Prone Y-raise su panca a 45°",
+"group": "Spalle"
+},
+"SPA-08": {
+"name": "Half-kneeling landmine press a un braccio",
+"group": "Spalle"
+},
+"SPA-09": {
+"name": "Alzate laterali a Y su panca a 70°",
+"group": "Spalle"
+},
+"QUA-01": {
+"name": "Sissy squat",
+"group": "Quadricipiti"
+},
+"QUA-02": {
+"name": "Squat con bilanciere",
+"group": "Quadricipiti"
+},
+"QUA-03": {
+"name": "Pendulum squat",
+"group": "Quadricipiti"
+},
+"QUA-04": {
+"name": "Leg extension",
+"group": "Quadricipiti"
+},
+"QUA-05": {
+"name": "Pressa orizzontale",
+"group": "Quadricipiti"
+},
+"QUA-06": {
+"name": "Bulgarian split squat",
+"group": "Quadricipiti"
+},
+"QUA-07": {
+"name": "Leg press 45°",
+"group": "Quadricipiti"
+},
+"QUA-08": {
+"name": "Step up al cavo basso",
+"group": "Quadricipiti"
+},
+"QUA-09": {
+"name": "Hack squat",
+"group": "Quadricipiti"
+},
+"QUA-10": {
+"name": "Belt squat",
+"group": "Quadricipiti"
+},
+"QUA-11": {
+"name": "Goblet squat",
+"group": "Quadricipiti"
+},
+"QUA-12": {
+"name": "Reverse nordic curl assistito con elastico",
+"group": "Quadricipiti"
+},
+"FEM-01": {
+"name": "Stacco da terra",
+"group": "Femorali"
+},
+"FEM-02": {
+"name": "RDL – stacco rumeno (anche al macchinario o al multipower)",
+"group": "Femorali"
+},
+"FEM-03": {
+"name": "Leg curl seduto",
+"group": "Femorali"
+},
+"FEM-04": {
+"name": "Hyperextension",
+"group": "Femorali"
+},
+"FEM-05": {
+"name": "Leg curl sdraiato",
+"group": "Femorali"
+},
+"FEM-06": {
+"name": "Sliding leg curl a terra",
+"group": "Femorali"
+},
+"FEM-07": {
+"name": "RDL con carico guidato (multipower, belt squat o smith row)",
+"group": "Femorali"
+},
+"POL-01": {
+"name": "Calf raise alla macchina",
+"group": "Polpacci"
+},
+"GLU-01": {
+"name": "Abductor machine",
+"group": "Glutei"
+},
+"GLU-02": {
+"name": "Side-lying hip abduction",
+"group": "Glutei"
+},
+"GLU-03": {
+"name": "Hip thrust con bilanciere",
+"group": "Glutei"
+},
+"GLU-04": {
+"name": "Glute drive (hip thrust al macchinario)",
+"group": "Glutei"
+},
+"GLU-05": {
+"name": "Adductor machine",
+"group": "Adduttori"
+},
+"COR-01": {
+"name": "Crunch al cavo alto",
+"group": "Addome"
+},
+"COR-02": {
+"name": "Dead bug",
+"group": "Addome"
+},
+"PET-01": {
+"name": "Spinte con manubri su panca piana",
+"group": "Petto"
+},
+"PET-02": {
+"name": "Spinte con manubri su panca inclinata (30–45°)",
+"group": "Petto"
+},
+"PET-03": {
+"name": "Chest press piana",
+"group": "Petto"
+},
+"PET-04": {
+"name": "Chest press inclinata",
+"group": "Petto"
+},
+"PET-05": {
+"name": "Chest press declinata",
+"group": "Petto"
+},
+"PET-06": {
+"name": "Croci ai cavi (seduto a 90° o su panca piana)",
+"group": "Petto"
+},
+"PET-07": {
+"name": "Pectoral machine (pec deck)",
+"group": "Petto"
+},
+"PET-08": {
+"name": "Croci ai cavi dal basso su panca inclinata",
+"group": "Petto"
+},
+"PET-09": {
+"name": "Panca piana con bilanciere",
+"group": "Petto"
+},
+"PET-10": {
+"name": "Panca inclinata a 30° al multipower",
+"group": "Petto"
+},
+"PET-11": {
+"name": "Dips alle parallele",
+"group": "Petto"
+},
+"PET-12": {
+"name": "Chest fly con manubri (panca piana o inclinata)",
+"group": "Petto"
+},
+"TRI-01": {
+"name": "French press (manubri o bilanciere EZ)",
+"group": "Tricipiti"
+},
+"TRI-02": {
+"name": "Pushdown tricipiti (corda o singolo con cavigliera)",
+"group": "Tricipiti"
+},
+"TRI-03": {
+"name": "Katana extension",
+"group": "Tricipiti"
+},
+"TRI-04": {
+"name": "Overhead extension con corda",
+"group": "Tricipiti"
+},
+"BIC-01": {
+"name": "Bayesian curl ai cavi",
+"group": "Bicipiti"
+},
+"BIC-02": {
+"name": "Curl alla panca Scott",
+"group": "Bicipiti"
+},
+"BIC-03": {
+"name": "Curl a martello con blocco sui tricipiti",
+"group": "Bicipiti"
+},
+"BIC-04": {
+"name": "Curl supino con manubri con blocco sui tricipiti",
+"group": "Bicipiti"
+},
+"BIC-05": {
+"name": "Curl con bilanciere EZ",
+"group": "Bicipiti"
+},
+"BIC-06": {
+"name": "Wrist curl",
+"group": "Bicipiti"
+},
+"SCH-01": {
+"name": "Chest supported row",
+"group": "Dorso"
+},
+"SCH-02": {
+"name": "Chest supported row – focus gran dorsale",
+"group": "Dorso"
+},
+"SCH-03": {
+"name": "Kelso shrugs",
+"group": "Dorso"
+},
+"SCH-04": {
+"name": "Lat machine",
+"group": "Dorso"
+},
+"SCH-05": {
+"name": "Lat machine presa larga prona – busto verticale",
+"group": "Dorso"
+},
+"SCH-06": {
+"name": "Lat machine presa larga prona – focus upper back",
+"group": "Dorso"
+},
+"SCH-07": {
+"name": "Lat machine presa stretta neutra (triangolo)",
+"group": "Dorso"
+},
+"SCH-08": {
+"name": "Lat machine presa supina",
+"group": "Dorso"
+},
+"SCH-09": {
+"name": "Iliac pulldown",
+"group": "Dorso"
+},
+"SCH-10": {
+"name": "Pullover",
+"group": "Dorso"
+},
+"SCH-11": {
+"name": "Lat machine singola",
+"group": "Dorso"
+},
+"SCH-12": {
+"name": "Pulley presa stretta con triangolo",
+"group": "Dorso"
+},
+"SCH-13": {
+"name": "Pulley presa larga prona",
+"group": "Dorso"
+},
+"SCH-14": {
+"name": "Pulley presa larga neutra",
+"group": "Dorso"
+},
+"SCH-15": {
+"name": "Rematore con bilanciere",
+"group": "Dorso"
+},
+"SCH-16": {
+"name": "Low row al macchinario",
+"group": "Dorso"
+},
+"SCH-17": {
+"name": "T-bar row al landmine",
+"group": "Dorso"
+}
+}
